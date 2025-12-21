@@ -1,0 +1,19 @@
+app-id: com.wtasg.Search
+runtime: org.freedesktop.Platform
+runtime-version: '23.08'
+sdk: org.freedesktop.Sdk
+
+command: search
+
+finish-args:
+  - --filesystem=home
+  - --filesystem=/tmp
+
+modules:
+  - name: search
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 search /app/bin/search
+    sources:
+      - type: file
+        path: ../../build/search

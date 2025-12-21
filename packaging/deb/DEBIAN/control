@@ -1,0 +1,13 @@
+Package: search
+Version: 1.0.0
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Search Team <search@example.com>
+Description: A fast file search indexer using SQLite FTS5
+ Search is a fast file search tool that indexes local files
+ and their content into a SQLite database with full-text search capabilities.
+ It uses SQLite FTS5 for efficient full-text search and supports
+ incremental indexing with change detection.
+Depends: libc6, libsqlite3-0
+Homepage: https://github.com/wtasg/search

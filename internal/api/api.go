@@ -1,0 +1,378 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/indexer"
+	"github.com/wtasg/search/internal/scanner"
+	"github.com/wtasg/search/internal/search"
+)
+
+// Server holds the API server state
+type Server struct {
+	db       *db.DB
+	dbPath   string
+	mu       sync.RWMutex
+	indexing bool
+	indexPath string
+	indexProgress struct {
+		Current     int64  `json:"current"`
+		Total       int64  `json:"total"`
+		CurrentFile string `json:"currentFile"`
+	}
+}
+
+// NewServer creates a new API server
+func NewServer(database *db.DB, dbPath string) *Server {
+	return &Server{
+		db:     database,
+		dbPath: dbPath,
+	}
+}
+
+// SearchResult for JSON response
+type SearchResult struct {
+	Path      string  `json:"path"`
+	Name      string  `json:"name"`
+	Extension string  `json:"extension"`
+	Size      int64   `json:"size"`
+	Snippet   string  `json:"snippet"`
+	Rank      float64 `json:"rank"`
+}
+
+// StatusResponse for JSON response
+type StatusResponse struct {
+	TotalFiles     int64            `json:"totalFiles"`
+	TotalSize      int64            `json:"totalSize"`
+	TotalSizeHuman string           `json:"totalSizeHuman"`
+	IndexedAt      string           `json:"indexedAt"`
+	Extensions     map[string]int64 `json:"extensions"`
+	DatabasePath   string           `json:"databasePath"`
+}
+
+// IndexRequest for triggering index
+type IndexRequest struct {
+	Path string `json:"path"`
+}
+
+// IndexStatus for progress
+type IndexStatus struct {
+	Indexing    bool   `json:"indexing"`
+	IndexPath   string `json:"indexPath"`
+	Current     int64  `json:"current"`
+	Total       int64  `json:"total"`
+	CurrentFile string `json:"currentFile"`
+}
+
+// HandleSearch handles search requests
+func (s *Server) HandleSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	query := r.URL.Query().Get("q")
+	if query == "" {
+		json.NewEncoder(w).Encode([]SearchResult{})
+		return
+	}
+
+	limitStr := r.URL.Query().Get("limit")
+	limit := 20
+	if limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+			limit = l
+		}
+	}
+
+	ext := r.URL.Query().Get("ext")
+	pathPrefix := r.URL.Query().Get("path")
+
+	// Search mode options
+	caseSensitive := r.URL.Query().Get("caseSensitive") == "true"
+	searchFilename := r.URL.Query().Get("searchFilename") != "false"
+	searchContent := r.URL.Query().Get("searchContent") != "false"
+	searchPath := r.URL.Query().Get("searchPath") != "false"
+
+	engine := search.New(s.db)
+	opts := search.Options{
+		Limit:          limit,
+		Extension:      ext,
+		PathPrefix:     pathPrefix,
+		CaseSensitive:  caseSensitive,
+		SearchFilename: searchFilename,
+		SearchContent:  searchContent,
+		SearchPath:     searchPath,
+	}
+
+	results, err := engine.Query(query, opts)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	// Convert to JSON-friendly format
+	jsonResults := make([]SearchResult, len(results))
+	for i, r := range results {
+		// Clean snippet for HTML display
+		snippet := r.Snippet
+		snippet = strings.ReplaceAll(snippet, ">>>", "<mark>")
+		snippet = strings.ReplaceAll(snippet, "<<<", "</mark>")
+
+		jsonResults[i] = SearchResult{
+			Path:      r.Path,
+			Name:      r.Name,
+			Extension: r.Extension,
+			Size:      r.Size,
+			Snippet:   snippet,
+			Rank:      r.Rank,
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(jsonResults)
+}
+
+// HandleQuickSearch is a simplified search endpoint: GET /q?q=term&limit=20
+func (s *Server) HandleQuickSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	query := r.URL.Query().Get("q")
+	if query == "" {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode([]SearchResult{})
+		return
+	}
+
+	limitStr := r.URL.Query().Get("limit")
+	limit := 20
+	if limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+			limit = l
+		}
+	}
+
+	ext := r.URL.Query().Get("ext")
+	pathPrefix := r.URL.Query().Get("path")
+
+	// Use the original Search method (not SearchAdvanced)
+	results, err := s.db.Search(query, limit, ext, pathPrefix)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	// Convert to JSON-friendly format
+	jsonResults := make([]SearchResult, len(results))
+	for i, r := range results {
+		snippet := r.Snippet
+		snippet = strings.ReplaceAll(snippet, ">>>", "<mark>")
+		snippet = strings.ReplaceAll(snippet, "<<<", "</mark>")
+
+		jsonResults[i] = SearchResult{
+			Path:      r.Path,
+			Name:      r.Name,
+			Extension: r.Extension,
+			Size:      r.Size,
+			Snippet:   snippet,
+			Rank:      r.Rank,
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(jsonResults)
+}
+
+// HandleStatus handles status requests
+func (s *Server) HandleStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	stats, err := s.db.GetStats()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Status error: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	indexedAt := ""
+	if !stats.IndexedAt.IsZero() {
+		indexedAt = stats.IndexedAt.Format(time.RFC3339)
+	}
+
+	response := StatusResponse{
+		TotalFiles:     stats.TotalFiles,
+		TotalSize:      stats.TotalSize,
+		TotalSizeHuman: indexer.FormatBytes(stats.TotalSize),
+		IndexedAt:      indexedAt,
+		Extensions:     stats.ExtensionCount,
+		DatabasePath:   s.dbPath,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}
+
+// HandleFile handles file preview requests
+func (s *Server) HandleFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	filePath := r.URL.Query().Get("path")
+	if filePath == "" {
+		http.Error(w, "Path required", http.StatusBadRequest)
+		return
+	}
+
+	// Security: ensure path exists and is readable
+	absPath, err := filepath.Abs(filePath)
+	if err != nil {
+		http.Error(w, "Invalid path", http.StatusBadRequest)
+		return
+	}
+
+	info, err := os.Stat(absPath)
+	if err != nil {
+		http.Error(w, "File not found", http.StatusNotFound)
+		return
+	}
+
+	if info.IsDir() {
+		http.Error(w, "Cannot preview directory", http.StatusBadRequest)
+		return
+	}
+
+	// Limit file size for preview
+	maxSize := int64(1 << 20) // 1MB
+	if info.Size() > maxSize {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Write([]byte(fmt.Sprintf("[File too large for preview: %s]", indexer.FormatBytes(info.Size()))))
+		return
+	}
+
+	file, err := os.Open(absPath)
+	if err != nil {
+		http.Error(w, "Cannot read file", http.StatusInternalServerError)
+		return
+	}
+	defer file.Close()
+
+	content, err := io.ReadAll(file)
+	if err != nil {
+		http.Error(w, "Cannot read file", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write(content)
+}
+
+// HandleIndex handles index trigger requests
+func (s *Server) HandleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		// Return current indexing status
+		s.mu.RLock()
+		status := IndexStatus{
+			Indexing:    s.indexing,
+			IndexPath:   s.indexPath,
+			Current:     s.indexProgress.Current,
+			Total:       s.indexProgress.Total,
+			CurrentFile: s.indexProgress.CurrentFile,
+		}
+		s.mu.RUnlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(status)
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req IndexRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	if req.Path == "" {
+		http.Error(w, "Path required", http.StatusBadRequest)
+		return
+	}
+
+	// Validate path
+	if err := indexer.ValidatePath(req.Path); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid path: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	// Check if already indexing
+	s.mu.Lock()
+	if s.indexing {
+		s.mu.Unlock()
+		http.Error(w, "Indexing already in progress", http.StatusConflict)
+		return
+	}
+	s.indexing = true
+	s.indexPath = req.Path
+	s.indexProgress.Current = 0
+	s.indexProgress.Total = 0
+	s.indexProgress.CurrentFile = ""
+	s.mu.Unlock()
+
+	// Start indexing in background
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			s.indexing = false
+			s.mu.Unlock()
+		}()
+
+		opts := scanner.DefaultScanOptions()
+		idx := indexer.New(s.db, opts)
+
+		idx.Index(req.Path, func(current, total int64, currentFile string) {
+			s.mu.Lock()
+			s.indexProgress.Current = current
+			s.indexProgress.Total = total
+			s.indexProgress.CurrentFile = filepath.Base(currentFile)
+			s.mu.Unlock()
+		})
+	}()
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "started"})
+}
+
+// HandleSettings handles settings requests
+func (s *Server) HandleSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	settings := map[string]interface{}{
+		"databasePath": s.dbPath,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(settings)
+}

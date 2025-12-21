@@ -1,0 +1,382 @@
+# Search - Architecture
+
+A comprehensive technical overview of the Search file indexer architecture.
+
+## System Overview
+
+Search is a file indexing and full-text search application built in Go. It uses SQLite with FTS5 (Full-Text Search 5) for efficient text searching across indexed files.
+
+```mermaid
+graph TB
+    subgraph "User Interfaces"
+        CLI[CLI Commands]
+        WEB[Web Interface]
+        API[API Server]
+    end
+    
+    subgraph "Application Layer"
+        CMD[Command Handler<br/>cmd/root.go]
+        WEBSRV[Web Server<br/>cmd/serve.go]
+        APISRV[API Server<br/>cmd/api.go]
+        HANDLER[REST Handlers<br/>internal/api]
+    end
+    
+    subgraph "Core Services"
+        IDX[Indexer<br/>internal/indexer]
+        SCN[Scanner<br/>internal/scanner]
+        SRC[Search Engine<br/>internal/search]
+    end
+    
+    subgraph "Data Layer"
+        DB[(SQLite + FTS5<br/>internal/db)]
+    end
+    
+    CLI --> CMD
+    WEB --> WEBSRV
+    API --> APISRV
+    WEBSRV --> HANDLER
+    APISRV --> SRC
+    CMD --> IDX
+    CMD --> SRC
+    HANDLER --> IDX
+    HANDLER --> SRC
+    IDX --> SCN
+    IDX --> DB
+    SRC --> DB
+```
+
+## Component Architecture
+
+### CLI Layer (`cmd/`)
+
+The command-line interface uses Cobra for command parsing and execution.
+
+```mermaid
+graph LR
+    subgraph "Commands"
+        ROOT[root.go<br/>Base command]
+        INDEX[indexCmd<br/>Index files]
+        QUERY[queryCmd<br/>Search files]
+        STATUS[statusCmd<br/>Show stats]
+        SERVE[serve.go<br/>Web server]
+        APICMD[api.go<br/>API server]
+        VER[versionCmd<br/>Version info]
+    end
+    
+    ROOT --> INDEX
+    ROOT --> QUERY
+    ROOT --> STATUS
+    ROOT --> SERVE
+    ROOT --> APICMD
+    ROOT --> VER
+```
+
+### Server Commands
+
+| Command | File | Port | Purpose |
+|---------|------|------|---------|
+| `serve` | `cmd/serve.go` | 7979 | Web UI + full REST API |
+| `api` | `cmd/api.go` | 7997 | Minimal `/q` endpoint only |
+
+### Scanner Module (`internal/scanner`)
+
+Responsible for file system traversal and file discovery.
+
+```plantuml
+@startuml
+package "Scanner Module" {
+    class ScanOptions {
+        +ExcludePatterns: []string
+        +MaxFileSize: int64
+        +FollowSymlinks: bool
+    }
+    
+    class FileInfo {
+        +Path: string
+        +Name: string
+        +Extension: string
+        +Size: int64
+        +ModifiedAt: time.Time
+        +IsDir: bool
+    }
+    
+    class Scanner {
+        +Scan(root, opts): chan FileInfo
+        +IsTextFile(path): bool
+        +ReadContent(path, maxSize): string
+        +ComputeHash(path): string
+    }
+    
+    Scanner --> ScanOptions
+    Scanner --> FileInfo
+}
+@enduml
+```
+
+**Key Features:**
+- Concurrent directory walking with `filepath.WalkDir`
+- Pattern-based exclusions (globs)
+- SHA256 content hashing for change detection
+- Text file detection by extension
+
+### Indexer Module (`internal/indexer`)
+
+Orchestrates the indexing process.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant I as Indexer
+    participant S as Scanner
+    participant D as Database
+    
+    U->>I: Index(path)
+    I->>S: Scan(path) - First pass
+    S-->>I: File count
+    I->>S: Scan(path) - Second pass
+    loop For each file
+        S-->>I: FileInfo
+        I->>I: ComputeHash()
+        I->>D: GetFileByPath()
+        alt File changed
+            I->>D: UpsertFile()
+            I->>I: ReadContent()
+            I->>D: UpdateFTSContent()
+        else Unchanged
+            I->>I: Skip
+        end
+        I-->>U: Progress callback
+    end
+    I-->>U: IndexResult
+```
+
+**Key Features:**
+- Two-pass indexing (count then index)
+- Content-based change detection
+- Progress callbacks for UI
+- Atomic database updates
+
+### Database Layer (`internal/db`)
+
+SQLite database with FTS5 for full-text search.
+
+```plantuml
+@startuml
+entity files {
+    *id : INTEGER <<PK>>
+    --
+    *path : TEXT <<UNIQUE>>
+    *name : TEXT
+    extension : TEXT
+    size : INTEGER
+    modified_at : DATETIME
+    indexed_at : DATETIME
+    content_hash : TEXT
+}
+
+entity files_fts <<FTS5>> {
+    path : TEXT
+    name : TEXT
+    content : TEXT
+    --
+    tokenize='porter unicode61'
+}
+
+files ||--|| files_fts : "rowid"
+@enduml
+```
+
+**Schema Details:**
+
+| Table | Type | Purpose |
+|-------|------|---------|
+| `files` | Regular | File metadata storage |
+| `files_fts` | FTS5 Virtual | Full-text search index |
+
+**FTS5 Features Used:**
+- `porter` tokenizer for stemming
+- `unicode61` for Unicode support
+- `snippet()` for result highlighting
+- `bm25()` for relevance ranking
+
+### Search Engine (`internal/search`)
+
+Query processing and result formatting.
+
+```mermaid
+flowchart LR
+    A[User Query] --> B[Sanitize]
+    B --> C[Add Wildcards]
+    C --> D[Build FTS5 Query]
+    D --> E[Execute Search]
+    E --> F[Format Results]
+    F --> G[Highlighted Snippets]
+```
+
+**Query Processing:**
+1. Remove FTS5 special characters
+2. Split into terms
+3. Add `*` suffix for prefix matching
+4. Join with `OR` for flexible matching
+
+### REST API (`internal/api`)
+
+HTTP API for web interface.
+
+```mermaid
+graph TB
+    subgraph "Full API (serve command)"
+        SEARCH["/api/search<br/>GET"]
+        STATUS["/api/status<br/>GET"]
+        FILE["/api/file<br/>GET"]
+        INDEX["/api/index<br/>GET/POST"]
+        SETTINGS["/api/settings<br/>GET"]
+    end
+    
+    subgraph "Simple API (api command)"
+        Q["/q<br/>GET"]
+    end
+```
+
+**Full API Endpoints (serve):**
+
+| Endpoint | Method | Request | Response |
+|----------|--------|---------|----------|
+| `/api/search` | GET | `?q=&ext=&path=&limit=` | `SearchResult[]` |
+| `/api/status` | GET | - | `StatusResponse` |
+| `/api/file` | GET | `?path=` | File content |
+| `/api/index` | GET | - | `IndexStatus` |
+| `/api/index` | POST | `{path: string}` | `{status: "started"}` |
+
+**Simple API Endpoint (api command):**
+
+| Endpoint | Method | Request | Response |
+|----------|--------|---------|----------|
+| `/q` | GET | `?q=&limit=&ext=&path=` | `Result[]` |
+
+### Web Frontend (`cmd/web/`)
+
+Single-page application with vanilla JavaScript.
+
+```mermaid
+graph TB
+    subgraph "HTML Structure"
+        HEADER[Header<br/>Search input, toggles]
+        SIDEBAR[Sidebar<br/>Filters, index, status, settings]
+        RESULTS[Results<br/>File list with snippets]
+        MODALS[Modals<br/>File preview]
+    end
+    
+    subgraph "JavaScript"
+        APP[SearchApp class]
+        SEARCH[performSearch]
+        INDEX[startIndexing]
+        POLL[pollIndexProgress]
+        PREVIEW[openFilePreview]
+    end
+    
+    APP --> SEARCH
+    APP --> INDEX
+    APP --> POLL
+    APP --> PREVIEW
+```
+
+**Frontend Features:**
+- Debounced search on Enter key
+- Search mode toggles (case, filename, content, path)
+- Real-time indexing progress
+- Reconnection to ongoing indexing on page refresh
+- Modal-based file preview
+- Responsive dark theme
+
+## Data Flow
+
+### Indexing Flow
+
+```mermaid
+flowchart TB
+    START([Start]) --> VALIDATE[Validate path]
+    VALIDATE --> SCAN1[Scan for file count]
+    SCAN1 --> SCAN2[Scan for indexing]
+    SCAN2 --> CHECK{File exists<br/>in DB?}
+    CHECK -->|No| INSERT[Insert file record]
+    CHECK -->|Yes| HASH[Compare hash]
+    HASH -->|Changed| UPDATE[Update record]
+    HASH -->|Same| SKIP[Skip file]
+    INSERT --> ISTEXT{Is text file?}
+    UPDATE --> ISTEXT
+    ISTEXT -->|Yes| EXTRACT[Extract content]
+    ISTEXT -->|No| FTSEMPTY[Update FTS empty]
+    EXTRACT --> FTSUPDATE[Update FTS index]
+    SKIP --> NEXT{More files?}
+    FTSEMPTY --> NEXT
+    FTSUPDATE --> NEXT
+    NEXT -->|Yes| SCAN2
+    NEXT -->|No| DONE([Complete])
+```
+
+### Search Flow
+
+```mermaid
+flowchart LR
+    QUERY[User query] --> SANITIZE[Sanitize input]
+    SANITIZE --> BUILD[Build FTS5 query]
+    BUILD --> EXECUTE[Execute SQL]
+    EXECUTE --> JOIN[Join with files table]
+    JOIN --> SNIPPET[Generate snippets]
+    SNIPPET --> RANK[Sort by BM25]
+    RANK --> FORMAT[Format results]
+    FORMAT --> RESPONSE[JSON response]
+```
+
+## Packaging Architecture
+
+```plantuml
+@startuml
+package "Source" {
+    [Go Source] as SRC
+    [Makefile] as MAKE
+}
+
+package "Build Artifacts" {
+    [Binary] as BIN
+}
+
+package "Packages" {
+    [DEB Package] as DEB
+    [RPM Package] as RPM
+    [Flatpak Bundle] as FLAT
+}
+
+SRC --> MAKE : make build
+MAKE --> BIN
+
+BIN --> DEB : build-deb.sh
+BIN --> RPM : build-rpm.sh
+BIN --> FLAT : build-flatpak.sh
+@enduml
+```
+
+**Package Details:**
+
+| Package | Format | Target |
+|---------|--------|--------|
+| DEB | `.deb` | Debian, Ubuntu |
+| RPM | `.rpm` | Fedora, RHEL, CentOS |
+| Flatpak | `.flatpak` | Universal Linux |
+
+## Security Considerations
+
+1. **File Access**: API only reads files, no write operations
+2. **Path Validation**: Absolute paths required, existence checked
+3. **Size Limits**: File preview limited to 1MB
+4. **Local Only**: Server binds to localhost by default
+5. **No Authentication**: Designed for local use
+
+## Performance Optimizations
+
+1. **Incremental Indexing**: SHA256 hash comparison skips unchanged files
+2. **FTS5 BM25**: Efficient relevance ranking
+3. **Streaming Results**: Channel-based file scanning
+4. **Embedded Assets**: No external file I/O for web content
+5. **Progress Callbacks**: Non-blocking UI updates

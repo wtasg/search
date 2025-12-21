@@ -1,0 +1,79 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Code coverage profiles and other test artifacts
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+
+# Dependency directories (remove the comment below to include it)
+# vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# env file
+.env
+
+# Others
+.idea/
+.vscode/
+.gemini/
+.obsidian/
+
+## Linux
+
+*~
+
+# temporary files which can be created if a process still has a handle open of a deleted file
+.fuse_hidden*
+
+# Metadata left by Dolphin file manager, which comes with KDE Plasma
+.directory
+
+# Linux trash folder which might appear on any partition or disk
+.Trash-*
+
+# .nfs files are created when an open file is removed but is still being accessed
+.nfs*
+
+# Log files created by default by the nohup command
+nohup.out
+
+## Windows
+
+# Windows thumbnail cache files
+Thumbs.db
+
+
+## macOS
+
+# General
+.DS_Store
+
+## Project specific
+
+# Build output
+/build/
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Packaging artifacts
+*.deb
+*.rpm
+*.flatpak
+rpmbuild/
+flatpak-build/
+.flatpak-builder/

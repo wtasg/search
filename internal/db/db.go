@@ -1,0 +1,350 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+// FileRecord represents a file in the database
+type FileRecord struct {
+	ID          int64
+	Path        string
+	Name        string
+	Extension   string
+	Size        int64
+	ModifiedAt  time.Time
+	IndexedAt   time.Time
+	ContentHash string
+	Content     string
+}
+
+// SearchResult represents a search result
+type SearchResult struct {
+	Path      string
+	Name      string
+	Extension string
+	Size      int64
+	Snippet   string
+	Rank      float64
+}
+
+// Stats represents index statistics
+type Stats struct {
+	TotalFiles     int64
+	TotalSize      int64
+	IndexedAt      time.Time
+	ExtensionCount map[string]int64
+}
+
+// DB wraps the SQLite database connection
+type DB struct {
+	conn *sql.DB
+}
+
+// New creates a new database connection
+func New(dbPath string) (*DB, error) {
+	conn, err := sql.Open("sqlite3", dbPath+"?_fk=on")
+	if err != nil {
+		return nil, fmt.Errorf("failed to open database: %w", err)
+	}
+
+	db := &DB{conn: conn}
+	if err := db.InitSchema(); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("failed to initialize schema: %w", err)
+	}
+
+	return db, nil
+}
+
+// Close closes the database connection
+func (db *DB) Close() error {
+	return db.conn.Close()
+}
+
+// InitSchema creates the database schema
+func (db *DB) InitSchema() error {
+	schema := `
+		CREATE TABLE IF NOT EXISTS files (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			path TEXT UNIQUE NOT NULL,
+			name TEXT NOT NULL,
+			extension TEXT,
+			size INTEGER,
+			modified_at DATETIME,
+			indexed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			content_hash TEXT
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_files_path ON files(path);
+		CREATE INDEX IF NOT EXISTS idx_files_extension ON files(extension);
+		CREATE INDEX IF NOT EXISTS idx_files_name ON files(name);
+
+		CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
+			path,
+			name,
+			content,
+			tokenize='porter unicode61'
+		);
+	`
+
+	_, err := db.conn.Exec(schema)
+	return err
+}
+
+
+// UpsertFile inserts or updates a file record
+func (db *DB) UpsertFile(f *FileRecord) (int64, error) {
+	query := `
+		INSERT INTO files (path, name, extension, size, modified_at, indexed_at, content_hash)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET
+			name = excluded.name,
+			extension = excluded.extension,
+			size = excluded.size,
+			modified_at = excluded.modified_at,
+			indexed_at = excluded.indexed_at,
+			content_hash = excluded.content_hash
+		RETURNING id
+	`
+
+	var id int64
+	err := db.conn.QueryRow(query,
+		f.Path, f.Name, f.Extension, f.Size, f.ModifiedAt, time.Now(), f.ContentHash,
+	).Scan(&id)
+
+	return id, err
+}
+
+// UpdateFTSContent updates the FTS content for a file
+func (db *DB) UpdateFTSContent(id int64, path, name, content string) error {
+	// Delete old entry if exists
+	deleteQuery := `DELETE FROM files_fts WHERE rowid = ?`
+	if _, err := db.conn.Exec(deleteQuery, id); err != nil {
+		// Ignore errors - entry might not exist
+	}
+
+	// Insert new entry
+	insertQuery := `INSERT INTO files_fts(rowid, path, name, content) VALUES (?, ?, ?, ?)`
+	_, err := db.conn.Exec(insertQuery, id, path, name, content)
+	return err
+}
+
+// GetFileByPath retrieves a file record by path
+func (db *DB) GetFileByPath(path string) (*FileRecord, error) {
+	query := `
+		SELECT id, path, name, extension, size, modified_at, indexed_at, content_hash
+		FROM files WHERE path = ?
+	`
+
+	f := &FileRecord{}
+	err := db.conn.QueryRow(query, path).Scan(
+		&f.ID, &f.Path, &f.Name, &f.Extension, &f.Size, &f.ModifiedAt, &f.IndexedAt, &f.ContentHash,
+	)
+
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return f, err
+}
+
+// Search performs a full-text search
+func (db *DB) Search(query string, limit int, extFilter, pathFilter string) ([]SearchResult, error) {
+	sqlQuery := `
+		SELECT 
+			f.path,
+			f.name,
+			f.extension,
+			f.size,
+			snippet(files_fts, 2, '>>>', '<<<', '...', 32) as snippet,
+			bm25(files_fts) as rank
+		FROM files_fts
+		JOIN files f ON f.id = files_fts.rowid
+		WHERE files_fts MATCH ?
+	`
+
+	args := []interface{}{query}
+
+	if extFilter != "" {
+		sqlQuery += " AND f.extension = ?"
+		args = append(args, extFilter)
+	}
+	if pathFilter != "" {
+		sqlQuery += " AND f.path LIKE ?"
+		args = append(args, pathFilter+"%")
+	}
+
+	sqlQuery += " ORDER BY rank LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := db.conn.Query(sqlQuery, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var results []SearchResult
+	for rows.Next() {
+		var r SearchResult
+		if err := rows.Scan(&r.Path, &r.Name, &r.Extension, &r.Size, &r.Snippet, &r.Rank); err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+
+	return results, rows.Err()
+}
+
+// SearchAdvanced performs a full-text search with mode options
+func (db *DB) SearchAdvanced(query string, limit int, extFilter, pathFilter string,
+	caseSensitive, searchFilename, searchContent, searchPath bool) ([]SearchResult, error) {
+
+	// Build column-specific query for FTS5
+	var ftsColumns []string
+	if searchPath {
+		ftsColumns = append(ftsColumns, "path")
+	}
+	if searchFilename {
+		ftsColumns = append(ftsColumns, "name")
+	}
+	if searchContent {
+		ftsColumns = append(ftsColumns, "content")
+	}
+
+	// If no columns selected, search all
+	if len(ftsColumns) == 0 {
+		ftsColumns = []string{"path", "name", "content"}
+	}
+
+	// Build FTS5 column query: {col1 col2}: query
+	ftsQuery := fmt.Sprintf("{%s}: %s", strings.Join(ftsColumns, " "), query)
+
+	sqlQuery := `
+		SELECT 
+			f.path,
+			f.name,
+			f.extension,
+			f.size,
+			snippet(files_fts, 2, '>>>', '<<<', '...', 32) as snippet,
+			bm25(files_fts) as rank
+		FROM files_fts
+		JOIN files f ON f.id = files_fts.rowid
+		WHERE files_fts MATCH ?
+	`
+
+	args := []interface{}{ftsQuery}
+
+	if extFilter != "" {
+		sqlQuery += " AND f.extension = ?"
+		args = append(args, extFilter)
+	}
+	if pathFilter != "" {
+		sqlQuery += " AND f.path LIKE ?"
+		args = append(args, pathFilter+"%")
+	}
+
+	sqlQuery += " ORDER BY rank LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := db.conn.Query(sqlQuery, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var results []SearchResult
+	for rows.Next() {
+		var r SearchResult
+		if err := rows.Scan(&r.Path, &r.Name, &r.Extension, &r.Size, &r.Snippet, &r.Rank); err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+
+	return results, rows.Err()
+}
+
+// GetStats returns index statistics
+func (db *DB) GetStats() (*Stats, error) {
+	stats := &Stats{
+		ExtensionCount: make(map[string]int64),
+	}
+
+	// Total files and size
+	err := db.conn.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files`).Scan(&stats.TotalFiles, &stats.TotalSize)
+	if err != nil {
+		return nil, err
+	}
+
+	// Last indexed time
+	var indexedAt sql.NullString
+	db.conn.QueryRow(`SELECT MAX(indexed_at) FROM files`).Scan(&indexedAt)
+	if indexedAt.Valid && indexedAt.String != "" {
+		// Try parsing common SQLite datetime formats
+		formats := []string{
+			time.RFC3339,
+			"2006-01-02 15:04:05.999999999-07:00",
+			"2006-01-02 15:04:05.999999999",
+			"2006-01-02 15:04:05",
+			"2006-01-02T15:04:05Z",
+		}
+		for _, format := range formats {
+			if t, err := time.Parse(format, indexedAt.String); err == nil {
+				stats.IndexedAt = t
+				break
+			}
+		}
+	}
+
+	// Extension counts
+	rows, err := db.conn.Query(`SELECT COALESCE(extension, ''), COUNT(*) FROM files GROUP BY extension ORDER BY COUNT(*) DESC LIMIT 10`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var ext string
+		var count int64
+		if err := rows.Scan(&ext, &count); err != nil {
+			return nil, err
+		}
+		if ext == "" {
+			ext = "(no extension)"
+		}
+		stats.ExtensionCount[ext] = count
+	}
+
+	return stats, rows.Err()
+}
+
+// DeleteMissingFiles removes files that no longer exist at their paths
+func (db *DB) DeleteMissingFiles(paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare("DELETE FROM files WHERE path = ?")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, path := range paths {
+		if _, err := stmt.Exec(path); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}

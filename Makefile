@@ -1,0 +1,77 @@
+APP_NAME := search
+VERSION := 1.0.0
+BUILD_DIR := build
+PREFIX := /usr/local
+
+# Go build settings
+# Enable FTS5 support in SQLite
+CGO_CFLAGS := -DSQLITE_ENABLE_FTS5
+CGO_LDFLAGS := -lm
+GOFLAGS := -ldflags="-s -w"
+CGO_ENABLED := 1
+
+.PHONY: all build clean install uninstall package-rpm package-deb package-flatpak
+
+all: build
+
+build:
+	@echo "Building $(APP_NAME) v$(VERSION)..."
+	@mkdir -p $(BUILD_DIR)
+	CGO_ENABLED=$(CGO_ENABLED) CGO_CFLAGS="$(CGO_CFLAGS)" CGO_LDFLAGS="$(CGO_LDFLAGS)" go build $(GOFLAGS) -o $(BUILD_DIR)/$(APP_NAME) .
+
+clean:
+	@echo "Cleaning build artifacts..."
+	@rm -rf $(BUILD_DIR)
+	@rm -f $(APP_NAME)
+
+install: build
+	@echo "Installing $(APP_NAME) to $(PREFIX)/bin..."
+	@mkdir -p $(PREFIX)/bin
+	@install -m 755 $(BUILD_DIR)/$(APP_NAME) $(PREFIX)/bin/$(APP_NAME)
+	@echo "Installation complete!"
+
+uninstall:
+	@echo "Uninstalling $(APP_NAME) from $(PREFIX)/bin..."
+	@rm -f $(PREFIX)/bin/$(APP_NAME)
+	@echo "Uninstallation complete!"
+
+# Package targets
+package-rpm:
+	@echo "Building RPM package..."
+	@./scripts/build-rpm.sh
+
+package-deb:
+	@echo "Building DEB package..."
+	@./scripts/build-deb.sh
+
+package-flatpak:
+	@echo "Building Flatpak..."
+	@./scripts/build-flatpak.sh
+
+# Development helpers
+test:
+	@go test -v ./...
+
+fmt:
+	@go fmt ./...
+
+vet:
+	@go vet ./...
+
+# Show help
+help:
+	@echo "$(APP_NAME) v$(VERSION) - Makefile targets:"
+	@echo ""
+	@echo "  build          - Build the application"
+	@echo "  clean          - Remove build artifacts"
+	@echo "  install        - Install to $(PREFIX)/bin"
+	@echo "  uninstall      - Remove from $(PREFIX)/bin"
+	@echo "  package-rpm    - Build RPM package"
+	@echo "  package-deb    - Build DEB package"
+	@echo "  package-flatpak- Build Flatpak"
+	@echo "  test           - Run tests"
+	@echo "  fmt            - Format code"
+	@echo "  vet            - Run go vet"
+	@echo ""
+	@echo "Variables:"
+	@echo "  PREFIX=$(PREFIX) - Installation prefix"

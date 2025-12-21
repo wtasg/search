@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Search - File Indexer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="app">
+        <!-- Header -->
+        <header class="header">
+            <div class="logo">
+                <span class="logo-icon">🔍</span>
+                <span class="logo-text">Search</span>
+            </div>
+            <div class="search-container">
+                <div class="search-input-container">
+                    <input type="text" id="searchInput" class="search-input" placeholder="Search files..." autofocus>
+                </div>
+                <div>
+                    <button class="btn btn-primary" id="searchBtn">
+                        <span class="btn-icon">🔍</span>
+                        Search
+                    </button>
+                </div>
+                <div class="search-options">
+                    <button class="toggle-btn" id="toggleCase" title="Case Sensitive">Aa</button>
+                    <button class="toggle-btn active" id="toggleFilename" title="Search Filenames">📄</button>
+                    <button class="toggle-btn active" id="toggleContent" title="Search Content">📝</button>
+                    <button class="toggle-btn active" id="togglePath" title="Search Paths">📁</button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <div class="main">
+            <!-- Sidebar -->
+            <aside class="sidebar" id="sidebar">
+                <button class="sidebar-toggle" id="sidebarToggle" title="Toggle Sidebar">◀</button>
+                <div class="sidebar-content">
+                    <div class="filters">
+                        <h3>Filters</h3>
+                        <div class="filter-group">
+                            <label for="extFilter">Extension</label>
+                            <input type="text" id="extFilter" placeholder=".go, .js, .py">
+                        </div>
+                        <div class="filter-group">
+                            <label for="pathFilter">Path prefix</label>
+                            <input type="text" id="pathFilter" placeholder="/home/user/project">
+                        </div>
+                        <div class="filter-group">
+                            <label for="limitFilter">Limit</label>
+                            <input type="number" id="limitFilter" value="20" min="1" max="100">
+                        </div>
+                    </div>
+
+                    <div class="index-section">
+                        <h3>Index</h3>
+                        <div class="filter-group">
+                            <label for="indexPath">Directory to index</label>
+                            <input type="text" id="indexPath" placeholder="/path/to/directory">
+                        </div>
+                        <button class="btn btn-primary" id="indexBtn">
+                            <span class="btn-icon">🔄</span>
+                            Re-index
+                        </button>
+                        <div class="index-progress hidden" id="indexProgress">
+                            <div class="progress-bar">
+                                <div class="progress-fill" id="progressFill"></div>
+                            </div>
+                            <span class="progress-text" id="progressText">0 / 0</span>
+                            <span class="progress-file" id="progressFile"></span>
+                        </div>
+                    </div>
+
+                    <div class="status-section">
+                        <h3>Status</h3>
+                        <div class="status-item">
+                            <span class="status-label">Files</span>
+                            <span class="status-value" id="statusFiles">-</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">Size</span>
+                            <span class="status-value" id="statusSize">-</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">Last indexed</span>
+                            <span class="status-value" id="statusTime">-</span>
+                        </div>
+                    </div>
+
+                    <div class="settings-section">
+                        <h3>Settings</h3>
+                        <div class="status-item">
+                            <span class="status-label">Database</span>
+                        </div>
+                        <div class="db-path" id="dbPathSetting" title="Database path">-</div>
+                        <div class="extensions-section">
+                            <span class="status-label">Top Extensions</span>
+                            <div id="extensionsList" class="extensions-list"></div>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Results -->
+            <main class="results">
+                <div class="results-header">
+                    <span id="resultsCount">Enter a search query</span>
+                </div>
+                <div class="results-list" id="resultsList">
+                    <div class="empty-state">
+                        <div class="empty-icon">📂</div>
+                        <p>Search your indexed files</p>
+                        <small>Type a query and press Enter</small>
+                    </div>
+                </div>
+            </main>
+        </div>
+
+        <!-- File Preview Modal -->
+        <div class="modal hidden" id="previewModal">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3 id="previewTitle">File Preview</h3>
+                    <button class="modal-close" id="previewClose">✕</button>
+                </div>
+                <div class="modal-body">
+                    <pre id="previewContent"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+
+</html>

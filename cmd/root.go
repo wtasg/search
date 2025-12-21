@@ -1,0 +1,298 @@
+package cmd
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/schollz/progressbar/v3"
+	"github.com/spf13/cobra"
+	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/indexer"
+	"github.com/wtasg/search/internal/scanner"
+	"github.com/wtasg/search/internal/search"
+)
+
+const (
+	// App metadata
+	AppName    = "search"
+	AppVersion = "1.0.0"
+	AppDesc    = "A fast file search indexer using SQLite FTS5"
+)
+
+var (
+	dbPath      string
+	excludes    []string
+	maxFileSize int64
+	silent      bool
+	limit       int
+	extFilter   string
+	pathFilter  string
+)
+
+func defaultDBPath() string {
+	// Use XDG Base Directory spec for Linux
+	// Priority: $XDG_DATA_HOME > ~/.local/share
+	dataDir := os.Getenv("XDG_DATA_HOME")
+	if dataDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ".search.db"
+		}
+		dataDir = filepath.Join(home, ".local", "share")
+	}
+
+	appDir := filepath.Join(dataDir, AppName)
+	// Create directory if it doesn't exist
+	if err := os.MkdirAll(appDir, 0755); err != nil {
+		return ".search.db"
+	}
+	return filepath.Join(appDir, "search.db")
+}
+
+// rootCmd is the base command
+var rootCmd = &cobra.Command{
+	Use:   "search",
+	Short: "A file search indexer using SQLite FTS5",
+	Long: `Search is a fast file search tool that indexes local files
+and their content into a SQLite database with full-text search capabilities.
+
+Usage:
+  search index <path>     Index files in a directory
+  search query <term>     Search indexed files
+  search status           Show index statistics`,
+}
+
+// indexCmd indexes files in a directory
+var indexCmd = &cobra.Command{
+	Use:   "index <path>",
+	Short: "Index files in a directory",
+	Long:  "Recursively scan a directory and index all files for searching.",
+	Example: `  # Index your home directory
+  search index ~
+
+  # Index a specific project
+  search index /path/to/project
+
+  # Index with exclusions
+  search index ~/code --exclude node_modules --exclude .git
+
+  # Silent mode (no progress output)
+  search index ~/documents --silent`,
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		path := args[0]
+
+		// Validate path
+		if err := indexer.ValidatePath(path); err != nil {
+			return err
+		}
+
+		// Open database
+		database, err := db.New(dbPath)
+		if err != nil {
+			return fmt.Errorf("failed to open database: %w", err)
+		}
+		defer database.Close()
+
+		// Configure scanner options
+		opts := scanner.DefaultScanOptions()
+		opts.MaxFileSize = maxFileSize
+		if len(excludes) > 0 {
+			opts.ExcludePatterns = append(opts.ExcludePatterns, excludes...)
+		}
+
+		// Create indexer
+		idx := indexer.New(database, opts)
+
+		var result *indexer.IndexResult
+
+		if silent {
+			// Silent mode - no progress output
+			var err error
+			result, err = idx.Index(path, nil)
+			if err != nil {
+				return err
+			}
+		} else {
+			// Create progress bar
+			bar := progressbar.NewOptions64(
+				-1,
+				progressbar.OptionSetDescription("Indexing"),
+				progressbar.OptionShowCount(),
+				progressbar.OptionSetWidth(40),
+				progressbar.OptionThrottle(100),
+				progressbar.OptionClearOnFinish(),
+			)
+
+			// Index with progress callback
+			var err error
+			result, err = idx.Index(path, func(current, total int64, currentFile string) {
+				bar.ChangeMax64(total)
+				bar.Set64(current)
+				// Show current file (truncated)
+				name := filepath.Base(currentFile)
+				if len(name) > 30 {
+					name = name[:27] + "..."
+				}
+				bar.Describe(fmt.Sprintf("Indexing: %s", name))
+			})
+
+			bar.Finish()
+			fmt.Println()
+
+			if err != nil {
+				return err
+			}
+
+			// Print summary
+			fmt.Printf("\033[1;32m✓ Indexing complete\033[0m\n")
+			fmt.Printf("  Total files:   %d\n", result.TotalFiles)
+			fmt.Printf("  Indexed:       %d\n", result.IndexedFiles)
+			fmt.Printf("  Skipped:       %d (unchanged)\n", result.SkippedFiles)
+			fmt.Printf("  Total size:    %s\n", indexer.FormatBytes(result.TotalBytes))
+			if result.Errors > 0 {
+				fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
+			}
+		}
+
+		return nil
+	},
+}
+
+// queryCmd searches indexed files
+var queryCmd = &cobra.Command{
+	Use:   "query <term>",
+	Short: "Search indexed files",
+	Long:  "Search for files containing the given term in their name, path, or content.",
+	Example: `  # Simple search
+  search query "hello world"
+
+  # Search for a function name
+  search query handleRequest
+
+  # Filter by file extension
+  search query TODO --ext .go
+
+  # Filter by path and limit results
+  search query config --path /home/user/project --limit 10`,
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		query := strings.Join(args, " ")
+
+		// Open database
+		database, err := db.New(dbPath)
+		if err != nil {
+			return fmt.Errorf("failed to open database: %w", err)
+		}
+		defer database.Close()
+
+		// Create search engine
+		engine := search.New(database)
+
+		// Execute search
+		opts := search.Options{
+			Limit:      limit,
+			Extension:  extFilter,
+			PathPrefix: pathFilter,
+		}
+
+		results, err := engine.Query(query, opts)
+		if err != nil {
+			return fmt.Errorf("search failed: %w", err)
+		}
+
+		if len(results) == 0 {
+			fmt.Println("No results found.")
+			return nil
+		}
+
+		fmt.Printf("\033[1mFound %d results:\033[0m\n\n", len(results))
+		for _, r := range results {
+			fmt.Print(search.FormatResult(r, true))
+		}
+
+		return nil
+	},
+}
+
+// statusCmd shows index statistics
+var statusCmd = &cobra.Command{
+	Use:   "status",
+	Short: "Show index statistics",
+	Long:  "Display statistics about the current search index.",
+	Example: `  # Show index status
+  search status
+
+  # Show status with custom database
+  search status --db /path/to/custom.db`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		// Open database
+		database, err := db.New(dbPath)
+		if err != nil {
+			return fmt.Errorf("failed to open database: %w", err)
+		}
+		defer database.Close()
+
+		stats, err := database.GetStats()
+		if err != nil {
+			return fmt.Errorf("failed to get stats: %w", err)
+		}
+
+		fmt.Printf("\033[1mSearch Index Status\033[0m\n")
+		fmt.Printf("  Database:     %s\n", dbPath)
+		fmt.Printf("  Total files:  %d\n", stats.TotalFiles)
+		fmt.Printf("  Total size:   %s\n", indexer.FormatBytes(stats.TotalSize))
+		if !stats.IndexedAt.IsZero() {
+			fmt.Printf("  Last indexed: %s\n", stats.IndexedAt.Format("2006-01-02 15:04:05"))
+		}
+
+		if len(stats.ExtensionCount) > 0 {
+			fmt.Printf("\n\033[1mTop extensions:\033[0m\n")
+			for ext, count := range stats.ExtensionCount {
+				fmt.Printf("  %-15s %d\n", ext, count)
+			}
+		}
+
+		return nil
+	},
+}
+
+// versionCmd displays version information
+var versionCmd = &cobra.Command{
+	Use:   "version",
+	Short: "Print version information",
+	Long:  "Display the version, build information, and other details about the search application.",
+	Run: func(cmd *cobra.Command, args []string) {
+		fmt.Printf("%s version %s\n", AppName, AppVersion)
+		fmt.Printf("Description: %s\n", AppDesc)
+		fmt.Printf("Database: %s\n", defaultDBPath())
+	},
+}
+
+func init() {
+	// Global flags
+	rootCmd.PersistentFlags().StringVar(&dbPath, "db", defaultDBPath(), "Database file path")
+
+	// Index command flags
+	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")
+	indexCmd.Flags().StringArrayVar(&excludes, "exclude", nil, "Patterns to exclude (can be repeated)")
+	indexCmd.Flags().Int64Var(&maxFileSize, "max-size", 1<<20, "Max file size to index content (bytes)")
+
+	// Query command flags
+	queryCmd.Flags().IntVar(&limit, "limit", 20, "Maximum results to return")
+	queryCmd.Flags().StringVar(&extFilter, "ext", "", "Filter by file extension (e.g., .go)")
+	queryCmd.Flags().StringVar(&pathFilter, "path", "", "Filter by path prefix")
+
+	// Add commands
+	rootCmd.AddCommand(indexCmd)
+	rootCmd.AddCommand(queryCmd)
+	rootCmd.AddCommand(statusCmd)
+	rootCmd.AddCommand(versionCmd)
+}
+
+// Execute runs the root command
+func Execute() error {
+	return rootCmd.Execute()
+}

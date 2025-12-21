@@ -1,0 +1,237 @@
+# Search - Usage Guide
+
+A fast file search indexer using SQLite FTS5 for full-text search capabilities.
+
+## Installation
+
+### Quick Install (Recommended)
+
+```bash
+# Clone the repository
+git clone https://github.com/wtasg/search
+cd search
+
+# Install to ~/.local/bin
+./scripts/install.sh
+
+# Or install system-wide
+sudo ./scripts/install.sh --system
+```
+
+### Package Installation
+
+#### Debian/Ubuntu (.deb)
+
+```bash
+./scripts/build-deb.sh
+sudo dpkg -i build/search_1.0.0_amd64.deb
+```
+
+#### Fedora/RHEL/CentOS (.rpm)
+
+```bash
+./scripts/build-rpm.sh
+sudo rpm -i build/search-1.0.0-1.x86_64.rpm
+```
+
+#### Flatpak
+
+```bash
+./scripts/build-flatpak.sh
+flatpak install --user build/com.wtasg.Search-1.0.0.flatpak
+flatpak run com.wtasg.Search
+```
+
+### Manual Build
+
+```bash
+make build
+make install PREFIX=/usr/local
+```
+
+## Commands
+
+### Index Files
+
+Index a directory to make its contents searchable:
+
+```bash
+# Index your home directory
+search index ~
+
+# Index a specific project
+search index /path/to/project
+
+# Index with exclusions
+search index ~/code --exclude node_modules --exclude .git
+
+# Silent mode (no progress output)
+search index ~/documents --silent
+
+# Set max file size for content indexing (default: 1MB)
+search index ~/code --max-size 2097152
+```
+
+### Search Files
+
+Search indexed files by content, filename, or path:
+
+```bash
+# Simple search
+search query "hello world"
+
+# Search for a function name
+search query handleRequest
+
+# Filter by file extension
+search query TODO --ext .go
+
+# Filter by path prefix
+search query config --path /home/user/project
+
+# Limit results
+search query error --limit 10
+```
+
+### Check Status
+
+View index statistics:
+
+```bash
+search status
+```
+
+Example output:
+```
+Search Index Status
+  Database:     /home/user/.local/share/search/search.db
+  Total files:  1523
+  Total size:   45.2 MB
+  Last indexed: 2024-12-21 15:30:00
+
+Top extensions:
+  .go             523
+  .js             312
+  .md             189
+```
+
+### Web Interface
+
+Start the web GUI for visual searching:
+
+```bash
+# Start on default port 7979
+search serve
+
+# Custom port
+search serve --port 3000
+
+# Auto-open browser
+search serve --open
+
+# Custom database
+search serve --db ~/projects.db
+```
+
+**Web Interface Features:**
+- **Real-time search** with result highlighting
+- **Filters** for extension, path, and result limit
+- **File preview** - click any result to view contents
+- **Index trigger** - re-index directories from the UI
+- **Status dashboard** - view file counts and top extensions
+- **Persistent indexing** - continues even if browser is closed
+
+### API Server
+
+Start a lightweight HTTP API server for integrations:
+
+```bash
+# Start on default port 7997
+search api
+
+# Custom port
+search api --port 3001
+
+# Custom database
+search api --db ~/projects.db
+```
+
+**API Endpoint:**
+
+```
+GET /q?q=<query>&limit=<n>&ext=<extension>&path=<prefix>
+```
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `q` | Yes | Search query |
+| `limit` | No | Max results (default: 20) |
+| `ext` | No | Filter by extension (e.g., `.go`) |
+| `path` | No | Filter by path prefix |
+
+**Example:**
+```bash
+curl "http://localhost:7997/q?q=TODO&limit=5&ext=.go"
+```
+
+**Response:**
+```json
+[
+  {
+    "path": "/home/user/project/main.go",
+    "name": "main.go",
+    "ext": ".go",
+    "size": 1234,
+    "snippet": "// TODO: implement...",
+    "rank": -1.5
+  }
+]
+```
+
+## Configuration
+
+### Database Location
+
+By default, the database is stored at:
+- `~/.local/share/search/search.db` (follows XDG Base Directory spec)
+
+Override with the `--db` flag:
+```bash
+search index ~/project --db ~/custom.db
+search query "test" --db ~/custom.db
+search serve --db ~/custom.db
+search api --db ~/custom.db
+```
+
+### Default Exclusions
+
+The following patterns are excluded by default:
+- `.git`, `.svn`, `.hg` (version control)
+- `node_modules`, `vendor` (dependencies)
+- `__pycache__`, `.venv`, `venv` (Python)
+- `.idea`, `.vscode` (IDEs)
+- `dist`, `build` (build outputs)
+- `*.db`, `*.sqlite`, `*.sqlite3` (databases)
+
+### Indexed File Types
+
+Text content is indexed for these file types:
+- **Code**: `.go`, `.py`, `.js`, `.ts`, `.java`, `.c`, `.cpp`, `.rs`, `.rb`, `.php`
+- **Config**: `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.ini`, `.env`
+- **Web**: `.html`, `.css`, `.scss`, `.vue`, `.svelte`
+- **Docs**: `.md`, `.txt`, `.rst`, `.adoc`, `.org`
+- **Data**: `.csv`, `.tsv`
+
+## Tips
+
+1. **Re-index for updates**: Run `search index` again to update changed files (unchanged files are skipped)
+
+2. **Use quotes for phrases**: `search query "exact phrase"`
+
+3. **Filter for precision**: Combine `--ext` and `--path` for targeted searches
+
+4. **Multiple databases**: Use `--db` to maintain separate indexes for different projects
+
+5. **Background indexing**: Start `search serve`, trigger indexing from UI, and continue searching while it runs
+
+6. **API integration**: Use `search api` for editor plugins, scripts, or other tools
