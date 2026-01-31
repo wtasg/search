@@ -72,13 +72,13 @@ done
 # Uninstall
 if [ "$UNINSTALL" = true ]; then
     print_info "Uninstalling $APP_NAME..."
-    
+
     if [ "$SYSTEM_INSTALL" = true ]; then
         sudo rm -f "$BINDIR/$APP_NAME"
     else
         rm -f "$BINDIR/$APP_NAME"
     fi
-    
+
     print_info "Uninstall complete!"
     exit 0
 fi
@@ -95,29 +95,29 @@ fi
 # Determine installation method
 install_from_source() {
     print_info "Building from source..."
-    
+
     # Check for Go
     if ! command -v go &> /dev/null; then
         print_error "Go is required to build from source"
         print_info "Install Go from: https://go.dev/dl/"
         exit 1
     fi
-    
+
     # Create temp directory
     TMPDIR=$(mktemp -d)
     trap "rm -rf $TMPDIR" EXIT
-    
+
     # Check if we're in the source directory
     if [ -f "main.go" ] && [ -f "go.mod" ]; then
         print_info "Building from local source..."
-        CGO_ENABLED=1 go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
+        CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
     else
         print_info "Cloning repository..."
         git clone --depth 1 "$REPO_URL" "$TMPDIR/src"
         cd "$TMPDIR/src"
-        CGO_ENABLED=1 go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
+        CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
     fi
-    
+
     # Install binary
     print_info "Installing to $BINDIR..."
     $SUDO mkdir -p "$BINDIR"

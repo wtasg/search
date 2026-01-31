@@ -50,7 +50,8 @@ package-flatpak:
 
 # Development helpers
 test:
-	@go test -v ./...
+	@echo "Running tests..."
+	CGO_ENABLED=$(CGO_ENABLED) CGO_CFLAGS="$(CGO_CFLAGS)" CGO_LDFLAGS="$(CGO_LDFLAGS)" go test -v ./...
 
 fmt:
 	@go fmt ./...

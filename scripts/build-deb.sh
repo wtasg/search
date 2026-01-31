@@ -21,7 +21,7 @@ fi
 # Build the binary first
 echo "==> Building binary..."
 cd "$PROJECT_DIR"
-CGO_ENABLED=1 go build -ldflags="-s -w" -o "$APP_NAME" .
+CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -ldflags="-s -w" -o "$APP_NAME" .
 
 # Create DEB package structure
 DEB_DIR="$PROJECT_DIR/build/deb/${APP_NAME}_${VERSION}_${ARCH}"

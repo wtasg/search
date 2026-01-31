@@ -33,14 +33,25 @@ search api --port 7997
 ## Installation
 
 ### From Source
+
+### Manual Build
+
+Build from source requires **Go 1.21+** and **GCC**.
+
 ```bash
 git clone https://github.com/wtasg/search
 cd search
+
+# Recommended: Use Makefile to ensure FTS5 support
 make build
-make install
+make install PREFIX=/usr/local
+
+# Manual build with FTS5 enabled
+CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -o search .
 ```
 
 ### Package Managers
+
 ```bash
 # Debian/Ubuntu
 ./scripts/build-deb.sh

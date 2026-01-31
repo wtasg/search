@@ -44,9 +44,15 @@ flatpak run com.wtasg.Search
 
 ### Manual Build
 
+Build from source requires **Go 1.21+** and **GCC** (for CGO).
+
 ```bash
+# Recommended: Use Makefile to ensure FTS5 support
 make build
 make install PREFIX=/usr/local
+
+# Manual build with FTS5 enabled
+CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -o search .
 ```
 
 ## Commands
@@ -102,6 +108,7 @@ search status
 ```
 
 Example output:
+
 ```
 Search Index Status
   Database:     /home/user/.local/share/search/search.db
@@ -134,6 +141,7 @@ search serve --db ~/projects.db
 ```
 
 **Web Interface Features:**
+
 - **Real-time search** with result highlighting
 - **Filters** for extension, path, and result limit
 - **File preview** - click any result to view contents
@@ -170,11 +178,13 @@ GET /q?q=<query>&limit=<n>&ext=<extension>&path=<prefix>
 | `path` | No | Filter by path prefix |
 
 **Example:**
+
 ```bash
 curl "http://localhost:7997/q?q=TODO&limit=5&ext=.go"
 ```
 
 **Response:**
+
 ```json
 [
   {
@@ -193,9 +203,11 @@ curl "http://localhost:7997/q?q=TODO&limit=5&ext=.go"
 ### Database Location
 
 By default, the database is stored at:
+
 - `~/.local/share/search/search.db` (follows XDG Base Directory spec)
 
 Override with the `--db` flag:
+
 ```bash
 search index ~/project --db ~/custom.db
 search query "test" --db ~/custom.db
@@ -206,6 +218,7 @@ search api --db ~/custom.db
 ### Default Exclusions
 
 The following patterns are excluded by default:
+
 - `.git`, `.svn`, `.hg` (version control)
 - `node_modules`, `vendor` (dependencies)
 - `__pycache__`, `.venv`, `venv` (Python)
@@ -216,6 +229,7 @@ The following patterns are excluded by default:
 ### Indexed File Types
 
 Text content is indexed for these file types:
+
 - **Code**: `.go`, `.py`, `.js`, `.ts`, `.java`, `.c`, `.cpp`, `.rs`, `.rb`, `.php`
 - **Config**: `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.ini`, `.env`
 - **Web**: `.html`, `.css`, `.scss`, `.vue`, `.svelte`

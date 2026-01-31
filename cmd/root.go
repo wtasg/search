@@ -53,15 +53,16 @@ func defaultDBPath() string {
 
 // rootCmd is the base command
 var rootCmd = &cobra.Command{
-	Use:   "search",
-	Short: "A file search indexer using SQLite FTS5",
-	Long: `Search is a fast file search tool that indexes local files
+	Use:     "search",
+	Short:   "A file search indexer using SQLite FTS5",
+	Version: AppVersion,
+	Long: fmt.Sprintf(`search v%s - A fast file search tool that indexes local files
 and their content into a SQLite database with full-text search capabilities.
 
 Usage:
   search index <path>     Index files in a directory
   search query <term>     Search indexed files
-  search status           Show index statistics`,
+  search status           Show index statistics`, AppVersion),
 }
 
 // indexCmd indexes files in a directory
@@ -80,7 +81,7 @@ var indexCmd = &cobra.Command{
 
   # Silent mode (no progress output)
   search index ~/documents --silent`,
-	Args:  cobra.ExactArgs(1),
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
 
@@ -177,7 +178,7 @@ var queryCmd = &cobra.Command{
 
   # Filter by path and limit results
   search query config --path /home/user/project --limit 10`,
-	Args:  cobra.MinimumNArgs(1),
+	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		query := strings.Join(args, " ")
 

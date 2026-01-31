@@ -7,8 +7,10 @@
 | Tool | Version | Purpose |
 |------|---------|---------|
 | Go | >= 1.21 | Compiler |
-| GCC | Any recent | CGO compilation |
+| GCC | Any recent | CGO compilation (Required for SQLite/FTS5) |
 | Make | Any | Build automation |
+
+> **Note**: Full-Text Search (FTS5) is a core dependency. You must build with `CGO_ENABLED=1` and appropriate SQLite flags.
 
 ### Runtime Dependencies
 
@@ -95,6 +97,7 @@ go build -ldflags="-s -w" -o search .
 | `github.com/schollz/progressbar/v3` | Progress bar |
 
 Install dependencies:
+
 ```bash
 go mod download
 ```
@@ -197,6 +200,7 @@ go test -v ./internal/scanner/...
 ## Version Management
 
 Update version in these locations:
+
 - `cmd/root.go`: `AppVersion` constant
 - `Makefile`: `VERSION` variable
 - `packaging/rpm/search.spec`: `Version` field
