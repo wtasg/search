@@ -110,12 +110,12 @@ install_from_source() {
     # Check if we're in the source directory
     if [ -f "main.go" ] && [ -f "go.mod" ]; then
         print_info "Building from local source..."
-        CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
+        CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" CGO_LDFLAGS="-lm" go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
     else
         print_info "Cloning repository..."
         git clone --depth 1 "$REPO_URL" "$TMPDIR/src"
         cd "$TMPDIR/src"
-        CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
+        CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" CGO_LDFLAGS="-lm" go build -ldflags="-s -w" -o "$TMPDIR/$APP_NAME" .
     fi
 
     # Install binary
