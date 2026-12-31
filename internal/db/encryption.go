@@ -39,7 +39,7 @@ func (DefaultOpener) Open(dbPath string) (*sql.DB, error) {
 	if err := ensureSecureDBFile(dbPath); err != nil {
 		return nil, err
 	}
-	conn, err := sql.Open("sqlite3", dbPath+"?_fk=on")
+	conn, err := sql.Open("sqlite3", dbPath+"?_fk=on&_busy_timeout=5000&_journal_mode=WAL")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}

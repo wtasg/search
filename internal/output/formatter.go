@@ -39,15 +39,16 @@ type FeatureState struct {
 
 // IndexPayload holds structured indexing summary output.
 type IndexPayload struct {
-	Path           string `json:"path"`
-	TotalFiles     int64  `json:"totalFiles"`
-	IndexedFiles   int64  `json:"indexedFiles"`
-	SkippedFiles   int64  `json:"skippedFiles"`
-	Errors         int64  `json:"errors"`
-	FilesSize      int64  `json:"filesSize"`
-	FilesSizeHuman string `json:"filesSizeHuman"`
-	IndexSize      int64  `json:"indexSize"`
-	IndexSizeHuman string `json:"indexSizeHuman"`
+	Path           string           `json:"path"`
+	TotalFiles     int64            `json:"totalFiles"`
+	IndexedFiles   int64            `json:"indexedFiles"`
+	SkippedFiles   int64            `json:"skippedFiles"`
+	Errors         int64            `json:"errors"`
+	ErrorCounts    map[string]int64 `json:"errorCounts,omitempty"`
+	FilesSize      int64            `json:"filesSize"`
+	FilesSizeHuman string           `json:"filesSizeHuman"`
+	IndexSize      int64            `json:"indexSize"`
+	IndexSizeHuman string           `json:"indexSizeHuman"`
 }
 
 // OutputFormatter renders CLI payloads to a writer.

@@ -303,6 +303,9 @@ search serve --host 0.0.0.0 --features allow_external_bind
 search index ~/code --allow-sensitive .env.example
 search index ~/code --include-sensitive         # disable entire sensitive-file deny list
 search index ~/code --features secret_redaction # redact common key/token formats in content
+# Parallel single-pass indexer with mtime+size fast-path (optional feature flags)
+search index ~/code --features parallel_indexer,mtime_fast_path
+search index ~/code --features parallel_indexer --force-hash
 search status --show-sensitive                  # inspect active sensitive-file deny patterns
 ```
 

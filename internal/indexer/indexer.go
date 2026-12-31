@@ -18,6 +18,7 @@ type IndexResult struct {
 	SkippedFiles int64
 	Errors       int64
 	TotalBytes   int64
+	ErrorCounts  map[string]int64
 }
 
 // ProgressCallback is called during indexing to report progress
@@ -147,11 +148,30 @@ func (idx *Indexer) Index(root string, progress ProgressCallback) (*IndexResult,
 	return result, nil
 }
 
-// CleanupMissing removes files from the index that no longer exist on disk
-func (idx *Indexer) CleanupMissing() (int, error) {
-	// This would require iterating through all indexed files
-	// and checking if they still exist. For now, skip implementation.
-	return 0, nil
+// CleanupMissing removes files from the index that no longer exist on disk,
+// strictly scoped to paths under root.
+func (idx *Indexer) CleanupMissing(root string) (int, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return 0, fmt.Errorf("failed to resolve root path: %w", err)
+	}
+	paths, err := idx.db.ListPathsUnderRoot(absRoot)
+	if err != nil {
+		return 0, fmt.Errorf("failed to list indexed paths: %w", err)
+	}
+	var missing []string
+	for _, p := range paths {
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) == 0 {
+		return 0, nil
+	}
+	if err := idx.db.DeleteMissingFiles(missing); err != nil {
+		return 0, fmt.Errorf("failed to delete missing files: %w", err)
+	}
+	return len(missing), nil
 }
 
 // FormatBytes formats bytes into human-readable format
