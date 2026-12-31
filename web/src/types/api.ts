@@ -26,6 +26,8 @@ export interface IndexStatus {
   current: number;
   total: number;
   currentFile: string;
+  /** Last indexing run failure, cleared when a new run starts (issue #42). */
+  lastError?: string;
 }
 
 export interface SettingsResponse {

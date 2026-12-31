@@ -2,6 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,8 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/indexer"
 	"github.com/wtasg/search/internal/security"
 )
 
@@ -273,5 +278,170 @@ func TestQuerySyntaxAPI(t *testing.T) {
 	}
 	if payload["code"] != "invalid_operator" || payload["error"] == "" {
 		t.Fatalf("unexpected error payload: %+v", payload)
+	}
+}
+
+// TestHandleIndexSurfacesIndexError covers issue #42: a failed background
+// index run must be observable via /api/index GET (lastError) and logged
+// with the root path, instead of looking identical to a successful run.
+func TestHandleIndexSurfacesIndexError(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "index-error.db")
+	database, err := db.New(dbPath)
+	if err != nil {
+		t.Fatalf("db.New: %v", err)
+	}
+	defer database.Close()
+
+	root := filepath.Join(dir, "root")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatalf("mkdir root: %v", err)
+	}
+
+	srv := NewServer(database, dbPath)
+	started := make(chan string, 1)
+	// stderrReady is closed once the test has installed its stderr capture,
+	// so the failure log is guaranteed to land in the pipe.
+	stderrReady := make(chan struct{})
+	srv.indexFn = func(runRoot string, _ indexer.ProgressCallback) error {
+		started <- runRoot
+		<-stderrReady
+		return errors.New("simulated index failure")
+	}
+
+	mux := http.NewServeMux()
+	srv.RegisterAPIRoutes(mux, nil)
+
+	// Trigger an index run that will fail.
+	body := `{"path":"` + root + `"}`
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/index", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/index status = %d, want 200", rec.Code)
+	}
+
+	select {
+	case got := <-started:
+		if got != root {
+			t.Fatalf("indexFn root = %q, want %q", got, root)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for index run to start")
+	}
+
+	// The failure must be logged with the root path. The handler logs to
+	// os.Stderr, so capture it while the run finishes.
+	rad, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	oldStderr := os.Stderr
+	os.Stderr = w
+	close(stderrReady)
+	var logErr error
+	logDone := make(chan struct{})
+	go func() {
+		defer close(logDone)
+		buf, readErr := io.ReadAll(io.LimitReader(rad, 4096))
+		rad.Close()
+		if readErr != nil {
+			logErr = readErr
+			return
+		}
+		if !strings.Contains(string(buf), root) || !strings.Contains(string(buf), "simulated index failure") {
+			logErr = fmt.Errorf("stderr log missing context, got: %q", string(buf))
+		}
+	}()
+
+	// Wait for the run to finish: runIndex logs the failure, records it, and
+	// only then clears the indexing flag, so !indexing implies the log line
+	// was already written to the (swapped) stderr.
+	deadline := time.Now().Add(5 * time.Second)
+	var status IndexStatus
+	for {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/index", nil))
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+			t.Fatalf("unmarshal /api/index: %v", err)
+		}
+		if !status.Indexing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for indexing flag to clear")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	w.Close()
+	<-logDone
+	os.Stderr = oldStderr
+	if logErr != nil {
+		t.Fatal(logErr)
+	}
+
+	// The failure must be observable via the status endpoint.
+	if status.LastError != "simulated index failure" {
+		t.Fatalf("lastError = %q, want %q", status.LastError, "simulated index failure")
+	}
+	if status.IndexPath != root {
+		t.Fatalf("indexPath = %q, want %q", status.IndexPath, root)
+	}
+
+	// A new run must clear the previous error while it is still in flight.
+	// The injected indexFn blocks on <-secondGate, so the run stays active
+	// and we can observe the reset state deterministically.
+	secondGate := make(chan struct{})
+	srv.indexFn = func(runRoot string, _ indexer.ProgressCallback) error {
+		started <- runRoot
+		<-secondGate
+		return errors.New("simulated index failure (second run)")
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/index", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second POST /api/index status = %d, want 200", rec.Code)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for second index run to start")
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/index", nil))
+	// Reset before unmarshal: lastError is omitempty, and json.Unmarshal
+	// leaves absent fields at their previous value.
+	status = IndexStatus{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("unmarshal /api/index: %v", err)
+	}
+	if !status.Indexing {
+		t.Fatal("indexing = false during second run, want true")
+	}
+	if status.LastError != "" {
+		t.Fatalf("lastError = %q after new run start, want empty", status.LastError)
+	}
+
+	// Release the second run and let it finish so no goroutine is left mid-flight.
+	close(secondGate)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/index", nil))
+		status = IndexStatus{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+			t.Fatalf("unmarshal /api/index: %v", err)
+		}
+		if !status.Indexing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for second run to finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status.LastError != "simulated index failure (second run)" {
+		t.Fatalf("lastError = %q after second run, want its failure", status.LastError)
 	}
 }

@@ -30,11 +30,16 @@ type Server struct {
 	mu             sync.RWMutex
 	indexing       bool
 	indexPath      string
+	indexError     string // last indexing failure message; cleared when a new run starts
 	indexProgress  struct {
 		Current     int64  `json:"current"`
 		Total       int64  `json:"total"`
 		CurrentFile string `json:"currentFile"`
 	}
+
+	// indexFn performs an indexing run. Defaults to a real indexer in
+	// NewServer; tests may swap it to exercise failure paths.
+	indexFn func(root string, progress indexer.ProgressCallback) error
 }
 
 type dbFileLookup struct {
@@ -74,6 +79,12 @@ func NewServer(database *db.DB, dbPath string, opts ...ServerOption) *Server {
 	}
 	if database != nil {
 		s.authorizer = security.NewIndexPathAuthorizer(dbFileLookup{db: database})
+	}
+	s.indexFn = func(root string, progress indexer.ProgressCallback) error {
+		opts := scanner.DefaultScanOptions()
+		idx := indexer.New(database, opts)
+		_, err := idx.Index(root, progress)
+		return err
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -137,13 +148,16 @@ type IndexRequest struct {
 	Path string `json:"path"`
 }
 
-// IndexStatus for progress
+// IndexStatus for progress. LastError reports the most recent indexing
+// run failure (empty when the last run succeeded or none has run); it is
+// cleared when a new indexing run starts.
 type IndexStatus struct {
 	Indexing    bool   `json:"indexing"`
 	IndexPath   string `json:"indexPath"`
 	Current     int64  `json:"current"`
 	Total       int64  `json:"total"`
 	CurrentFile string `json:"currentFile"`
+	LastError   string `json:"lastError,omitempty"`
 }
 
 // HandleSearch handles search requests
@@ -423,6 +437,7 @@ func (s *Server) HandleIndex(w http.ResponseWriter, r *http.Request) {
 			Current:     s.indexProgress.Current,
 			Total:       s.indexProgress.Total,
 			CurrentFile: s.indexProgress.CurrentFile,
+			LastError:   s.indexError,
 		}
 		s.mu.RUnlock()
 
@@ -462,33 +477,42 @@ func (s *Server) HandleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	s.indexing = true
 	s.indexPath = req.Path
+	s.indexError = ""
 	s.indexProgress.Current = 0
 	s.indexProgress.Total = 0
 	s.indexProgress.CurrentFile = ""
 	s.mu.Unlock()
 
 	// Start indexing in background
-	go func() {
-		defer func() {
-			s.mu.Lock()
-			s.indexing = false
-			s.mu.Unlock()
-		}()
-
-		opts := scanner.DefaultScanOptions()
-		idx := indexer.New(s.db, opts)
-
-		idx.Index(req.Path, func(current, total int64, currentFile string) {
-			s.mu.Lock()
-			s.indexProgress.Current = current
-			s.indexProgress.Total = total
-			s.indexProgress.CurrentFile = filepath.Base(currentFile)
-			s.mu.Unlock()
-		})
-	}()
+	go s.runIndex(req.Path)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "started"})
+}
+
+// runIndex drives one background indexing run through s.indexFn, reporting
+// progress and recording (plus logging, with the root path) any failure so
+// the next /api/index GET can surface it via lastError.
+func (s *Server) runIndex(root string) {
+	defer func() {
+		s.mu.Lock()
+		s.indexing = false
+		s.mu.Unlock()
+	}()
+
+	err := s.indexFn(root, func(current, total int64, currentFile string) {
+		s.mu.Lock()
+		s.indexProgress.Current = current
+		s.indexProgress.Total = total
+		s.indexProgress.CurrentFile = filepath.Base(currentFile)
+		s.mu.Unlock()
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "index: failed to index %s: %v\n", root, err)
+		s.mu.Lock()
+		s.indexError = err.Error()
+		s.mu.Unlock()
+	}
 }
 
 // HandleSettings handles settings requests
