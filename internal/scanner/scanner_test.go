@@ -139,3 +139,72 @@ sub/local.tmp
 		}
 	}
 }
+
+func TestScanRespectsGitignoreUnicodeAndDoubleStar(t *testing.T) {
+	root := t.TempDir()
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatalf("MkdirAll(%s): %v", full, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+			t.Fatalf("WriteFile(%s): %v", full, err)
+		}
+	}
+
+	writeFile(".gitignore", `文档.txt
+é.log
+*.tmp
+!保留.tmp
+nested/**/ignored.go
+a**/b
+`)
+
+	excludedPaths := []string{
+		"文档.txt",
+		"sub/é.log",
+		"sub/drop.tmp",
+		"nested/ignored.go",
+		"nested/x/y/ignored.go",
+		"a/b",
+		"ax/b",
+	}
+	includedPaths := []string{
+		"keep.txt",
+		"保留.tmp",
+		"sub/保留.txt",
+		"nested/kept.go",
+		"a/x/b",
+		"a/x/y/b",
+	}
+
+	for _, rel := range append(excludedPaths, includedPaths...) {
+		writeFile(rel, "test")
+	}
+
+	files, errs := Scan(root, DefaultScanOptions())
+	found := make(map[string]bool)
+	for f := range files {
+		rel, err := filepath.Rel(root, f.Path)
+		if err != nil {
+			t.Fatalf("Rel(%s): %v", f.Path, err)
+		}
+		found[filepath.ToSlash(rel)] = true
+	}
+	if err := <-errs; err != nil {
+		t.Fatalf("Scan error: %v", err)
+	}
+
+	for _, rel := range excludedPaths {
+		if found[rel] {
+			t.Errorf("expected %q to be excluded by .gitignore, but it was scanned", rel)
+		}
+	}
+	for _, rel := range includedPaths {
+		if !found[rel] {
+			t.Errorf("expected %q to be included, but it was missing", rel)
+		}
+	}
+}

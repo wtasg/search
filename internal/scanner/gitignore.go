@@ -154,27 +154,36 @@ func trimTrailingUnescapedSpaces(s string) string {
 
 // globToRegexp converts a gitignore glob pattern into an anchored regexp.
 func globToRegexp(pattern string) (*regexp.Regexp, error) {
+	runes := []rune(pattern)
 	var b strings.Builder
 	b.WriteString("^")
 
-	for i := 0; i < len(pattern); i++ {
-		c := pattern[i]
-		switch c {
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch r {
 		case '\\':
-			if i+1 < len(pattern) {
+			if i+1 < len(runes) {
 				i++
-				b.WriteString(regexp.QuoteMeta(string(pattern[i])))
+				b.WriteString(regexp.QuoteMeta(string(runes[i])))
 			} else {
 				b.WriteString(`\\`)
 			}
 		case '*':
-			if i+1 < len(pattern) && pattern[i+1] == '*' {
-				i++
-				if i+1 < len(pattern) && pattern[i+1] == '/' {
-					i++
+			if i+1 < len(runes) && runes[i+1] == '*' {
+				prevIsSegmentBoundary := i == 0 || runes[i-1] == '/'
+				switch {
+				case prevIsSegmentBoundary && i+2 < len(runes) && runes[i+2] == '/':
+					// A full "**/" segment matches zero or more directories.
+					i += 2
 					b.WriteString(`(?:.*/)?`)
-				} else {
+				case i > 0 && runes[i-1] == '/' && i+2 == len(runes):
+					// A trailing "/**" matches everything inside the directory.
+					i++
 					b.WriteString(`.*`)
+				default:
+					// Consecutive asterisks not forming a full "**" path
+					// segment behave like regular single asterisks.
+					b.WriteString(`[^/]*`)
 				}
 			} else {
 				b.WriteString(`[^/]*`)
@@ -183,19 +192,19 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 			b.WriteString(`[^/]`)
 		case '[':
 			j := i + 1
-			if j < len(pattern) && (pattern[j] == '!' || pattern[j] == '^') {
+			if j < len(runes) && (runes[j] == '!' || runes[j] == '^') {
 				j++
 			}
-			if j < len(pattern) && pattern[j] == ']' {
+			if j < len(runes) && runes[j] == ']' {
 				j++
 			}
-			for j < len(pattern) && pattern[j] != ']' {
+			for j < len(runes) && runes[j] != ']' {
 				j++
 			}
-			if j >= len(pattern) {
+			if j >= len(runes) {
 				b.WriteString(`\[`)
 			} else {
-				cls := pattern[i+1 : j]
+				cls := string(runes[i+1 : j])
 				if strings.HasPrefix(cls, "!") {
 					cls = "^" + cls[1:]
 				}
@@ -205,7 +214,7 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 				i = j
 			}
 		default:
-			b.WriteString(regexp.QuoteMeta(string(c)))
+			b.WriteString(regexp.QuoteMeta(string(r)))
 		}
 	}
 
