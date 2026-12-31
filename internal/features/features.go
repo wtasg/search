@@ -17,7 +17,9 @@ var (
 
 // Built-in feature flag names.
 const (
-	FlagReactUI = "react_ui"
+	FlagReactUI           = "react_ui"
+	FlagAPIAuthToken      = "api_auth_token"
+	FlagAllowExternalBind = "allow_external_bind"
 )
 
 // Feature flag resolution sources.
@@ -72,6 +74,16 @@ func NewDefaultRegistry() *Registry {
 		Description: "Enable the optional React + Vite + @wtasnorg/ui web client",
 		Default:     false,
 		EnvVar:      "SEARCH_FEATURE_REACT_UI",
+	})
+	reg.Register(Flag{
+		Name:        FlagAPIAuthToken,
+		Description: "Require Bearer token authentication on local HTTP API servers",
+		Default:     false,
+	})
+	reg.Register(Flag{
+		Name:        FlagAllowExternalBind,
+		Description: "Allow binding HTTP servers to non-loopback addresses via --host",
+		Default:     false,
 	})
 	return reg
 }
