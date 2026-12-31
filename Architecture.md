@@ -114,8 +114,9 @@ package "Scanner Module" {
 ```
 
 **Key Features:**
-- Concurrent directory walking with `filepath.WalkDir`
-- Pattern-based exclusions (globs)
+- Directory walking with `filepath.WalkDir`
+- Pattern-based exclusions (globs) covering `.cache`, dev/build outputs, and package-manager caches
+- `.gitignore` support (`internal/scanner/gitignore.go`) with nested scopes, negation (`!`), directory-only `/`, root anchoring, Unicode rune-safe globs, and segment-scoped `**`
 - SHA256 content hashing for change detection
 - Text file detection by extension
 
@@ -213,11 +214,12 @@ flowchart LR
     F --> G[Highlighted Snippets]
 ```
 
-**Query Processing:**
-1. Remove FTS5 special characters
-2. Split into terms
-3. Add `*` suffix for prefix matching
-4. Join with `OR` for flexible matching
+**Query Processing (`SanitizeQuery`):**
+1. Parse input into bare tokens and explicit double-quoted phrases
+2. Drop tokens containing no letters or digits (returning `ErrInvalidQuery` -> HTTP `400` if empty)
+3. Double-quote every term (escaping internal `"` as `""`) so punctuation (e.g., `console.log`) and FTS5 keywords (`AND`, `OR`, `NOT`, `NEAR`) never cause syntax errors
+4. Join multiple terms with `AND` without automatic `*` prefix wildcards so words are not broken
+5. Parenthesize column-filtered queries in `db.SearchAdvanced` (`{cols}: (query)`) so filters apply to all `AND` terms
 
 ### REST API (`internal/api`)
 
@@ -254,40 +256,12 @@ graph TB
 |----------|--------|---------|----------|
 | `/q` | GET | `?q=&limit=&ext=&path=` | `Result[]` |
 
-### Web Frontend (`cmd/web/`)
+### Web Frontends (`internal/webui/`, `cmd/web/`, `web/`)
 
-Single-page application with vanilla JavaScript.
+Static assets are resolved through the `webui.AssetProvider` interface and `webui.Registry`, with `webui.SPAHandler` providing client-side fallback routing:
 
-```mermaid
-graph TB
-    subgraph "HTML Structure"
-        HEADER[Header<br/>Search input, toggles]
-        SIDEBAR[Sidebar<br/>Filters, index, status, settings]
-        RESULTS[Results<br/>File list with snippets]
-        MODALS[Modals<br/>File preview]
-    end
-    
-    subgraph "JavaScript"
-        APP[SearchApp class]
-        SEARCH[performSearch]
-        INDEX[startIndexing]
-        POLL[pollIndexProgress]
-        PREVIEW[openFilePreview]
-    end
-    
-    APP --> SEARCH
-    APP --> INDEX
-    APP --> POLL
-    APP --> PREVIEW
-```
-
-**Frontend Features:**
-- Debounced search on Enter key
-- Search mode toggles (case, filename, content, path)
-- Real-time indexing progress
-- Reconnection to ongoing indexing on page refresh
-- Modal-based file preview
-- Responsive dark theme
+1. **Vanilla UI (`cmd/web/`, default):** Plain HTML/CSS/JS embedded via `cmd/ui_vanilla.go`.
+2. **React UI (`web/`, optional via `--ui react` / `SEARCH_UI=react`):** React 19 + Vite + TypeScript + Tailwind CSS v4 + `@wtasnorg/ui` (npm package), embedded when built with `-tags react_ui` (`make build-react`) or served from disk via `--ui-dir`. Uses a typed `SearchApiClient` interface, debounced/abortable search hook, keyboard navigation (`Cmd/Ctrl+K`, `↑`/`↓`, `Enter`), safe snippet parsing (no `dangerouslySetInnerHTML`), Radix Dialog preview with line numbers, and light/dark/system themes.
 
 ## Data Flow
 
