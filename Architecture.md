@@ -157,7 +157,7 @@ sequenceDiagram
 - Default two-pass sequential indexing (`Indexer.Index`: count then index)
 - Optional single-pass parallel pipeline (`internal/indexer/pipeline.go`, feature flag `parallel_indexer`): bounded worker pool, optional `mtime + size` fast-path (`mtime_fast_path`, overridable via `--force-hash`), single-writer batched SQLite transactions (`db.BatchUpsertWithFTS`), serialized monotonic progress reporting, and categorized `ErrorCounts`
 - Content-based change detection
-- Root-scoped `CleanupMissing(root)` using literal `substr()` path matching (no `LIKE` wildcard surprises)
+- Root-scoped `CleanupMissing(root)` using literal `substr()` path matching (no `LIKE` wildcard surprises), exposed via `search index <path> --prune` (reported as `prunedFiles` in `--json` output)
 
 ### Database Layer (`internal/db`)
 

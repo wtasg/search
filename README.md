@@ -6,6 +6,7 @@ A fast file search indexer using SQLite FTS5 for full-text search capabilities.
 
 - 🔍 **Full-text search** with SQLite FTS5 (safe quoting, exact-word `AND` matching, phrase queries)
 - 🚀 **Incremental indexing** - only changed files are re-indexed, with default cache/dev excludes and `.gitignore` support
+- 🧹 **Stale-entry pruning** - `search index <path> --prune` removes index entries for files that no longer exist (scoped to the indexed path)
 - 🌐 **Web interface** - default vanilla UI plus optional **React + Vite + `@wtasnorg/ui`** client (`--ui react`)
 - 🔌 **REST API** - `/api/*` endpoints and lightweight `/q` endpoint for integrations
 - 📦 **Multiple package formats** - DEB, RPM, Flatpak

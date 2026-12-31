@@ -49,6 +49,7 @@ type IndexPayload struct {
 	FilesSizeHuman string           `json:"filesSizeHuman"`
 	IndexSize      int64            `json:"indexSize"`
 	IndexSizeHuman string           `json:"indexSizeHuman"`
+	PrunedFiles    int64            `json:"prunedFiles"`
 }
 
 // OutputFormatter renders CLI payloads to a writer.

@@ -71,6 +71,9 @@ search index /path/to/project
 # Index with exclusions
 search index ~/code --exclude node_modules --exclude .git
 
+# Index and remove entries for files that no longer exist (scoped to the path)
+search index ~/code --prune
+
 # Silent mode (no progress output)
 search index ~/documents --silent
 
