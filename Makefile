@@ -1,5 +1,7 @@
 APP_NAME := search
-VERSION := 1.0.0
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+BUILD_DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 BUILD_DIR := build
 PREFIX := /usr/local
 
@@ -7,7 +9,11 @@ PREFIX := /usr/local
 # Enable FTS5 support in SQLite
 CGO_CFLAGS := -DSQLITE_ENABLE_FTS5
 CGO_LDFLAGS := -lm
-GOFLAGS := -ldflags="-s -w"
+LDFLAGS := -s -w \
+	-X github.com/wtasg/search/cmd.AppVersion=$(VERSION) \
+	-X github.com/wtasg/search/cmd.GitCommit=$(COMMIT) \
+	-X github.com/wtasg/search/cmd.BuildDate=$(BUILD_DATE)
+GOFLAGS := -ldflags="$(LDFLAGS)"
 CGO_ENABLED := 1
 
 .PHONY: all build build-react web-build clean install uninstall package-rpm package-deb package-flatpak

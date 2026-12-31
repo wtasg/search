@@ -46,14 +46,23 @@ search/
 │       └── types/       # Typed API contracts
 ├── internal/
 │   ├── api/
-│   │   └── api.go       # REST API handlers
+│   │   ├── api.go       # REST API handlers
+│   │   └── api_test.go
+│   ├── config/
+│   │   ├── config.go    # XDG TOML ConfigProvider
+│   │   └── config_test.go
 │   ├── db/
-│   │   └── db.go        # SQLite + FTS5 database operations
+│   │   ├── db.go        # SQLite + FTS5 database operations
+│   │   └── db_test.go
 │   ├── features/
 │   │   ├── features.go  # Feature-flag Registry & env/CSV parsing
 │   │   └── features_test.go
 │   ├── indexer/
-│   │   └── indexer.go   # File indexing orchestration
+│   │   ├── indexer.go   # File indexing orchestration
+│   │   └── indexer_test.go
+│   ├── output/
+│   │   ├── formatter.go # OutputFormatter interface (JSON / text)
+│   │   └── formatter_test.go
 │   ├── scanner/
 │   │   ├── scanner.go   # File system scanning & default excludes
 │   │   ├── gitignore.go # .gitignore matcher
