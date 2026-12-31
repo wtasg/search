@@ -208,3 +208,25 @@ a**/b
 		}
 	}
 }
+
+func TestGlobToRegexpCollapsesConsecutiveStars(t *testing.T) {
+	tests := []struct {
+		pattern string
+		want    string
+	}{
+		{"a**/b", `^a[^/]*/b$`},
+		{"a***b", `^a[^/]*b$`},
+		{"nested/**/ignored.go", `^nested/(?:.*/)?ignored\.go$`},
+		{"dir/**", `^dir/.*$`},
+	}
+
+	for _, tt := range tests {
+		re, err := globToRegexp(tt.pattern)
+		if err != nil {
+			t.Fatalf("globToRegexp(%q) error: %v", tt.pattern, err)
+		}
+		if re.String() != tt.want {
+			t.Errorf("globToRegexp(%q) = %q, want %q", tt.pattern, re.String(), tt.want)
+		}
+	}
+}

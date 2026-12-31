@@ -183,6 +183,9 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 				default:
 					// Consecutive asterisks not forming a full "**" path
 					// segment behave like regular single asterisks.
+					for i+1 < len(runes) && runes[i+1] == '*' {
+						i++
+					}
 					b.WriteString(`[^/]*`)
 				}
 			} else {
