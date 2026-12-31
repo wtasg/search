@@ -262,7 +262,7 @@ Supported environment variables (override `config.toml`): `SEARCH_DB_PATH`, `SEA
 
 - `search query --json`: array of `{ path, name, extension, size, snippet, rank }`
 - `search status --json`: `{ databasePath, totalFiles, filesSize, filesSizeHuman, indexSize, indexSizeHuman, lastIndexed?, extensions?, features? }`
-- `search index --json`: `{ path, totalFiles, indexedFiles, skippedFiles, errors, filesSize, filesSizeHuman, indexSize, indexSizeHuman }`
+- `search index --json`: `{ path, totalFiles, indexedFiles, skippedFiles, errors, errorCounts?, filesSize, filesSizeHuman, indexSize, indexSizeHuman, prunedFiles }`
 
 ```bash
 search query "TODO" --json | jq '.[].path'

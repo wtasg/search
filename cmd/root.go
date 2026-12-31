@@ -349,30 +349,7 @@ longer exist on disk (scoped to that path; other roots are untouched).`,
 
 		if silent || jsonOutput {
 			// Silent or JSON mode - no progress output
-			var err error
 			result, err = runIndex(nil)
-			if err != nil {
-				return err
-			}
-			if err := runPrune(); err != nil {
-				return err
-			}
-			if jsonOutput {
-				indexSize := getFileSize(dbPath)
-				return (output.JSONFormatter{}).WriteJSON(os.Stdout, output.IndexPayload{
-					Path:           path,
-					TotalFiles:     result.TotalFiles,
-					IndexedFiles:   result.IndexedFiles,
-					SkippedFiles:   result.SkippedFiles,
-					Errors:         result.Errors,
-					ErrorCounts:    result.ErrorCounts,
-					FilesSize:      result.TotalBytes,
-					FilesSizeHuman: indexer.FormatBytes(result.TotalBytes),
-					IndexSize:      indexSize,
-					IndexSizeHuman: indexer.FormatBytes(indexSize),
-					PrunedFiles:    pruned,
-				})
-			}
 		} else {
 			// Create progress bar with fixed-width description and bar
 			bar := progressbar.NewOptions64(
@@ -385,7 +362,6 @@ longer exist on disk (scoped to that path; other roots are untouched).`,
 			)
 
 			// Index with progress callback
-			var err error
 			result, err = runIndex(func(current, total int64, currentFile string) {
 				if total > 0 {
 					bar.ChangeMax64(total)
@@ -396,29 +372,48 @@ longer exist on disk (scoped to that path; other roots are untouched).`,
 
 			bar.Finish()
 			fmt.Println()
+		}
+		if err != nil {
+			return err
+		}
+		if err := runPrune(); err != nil {
+			return err
+		}
 
-			if err != nil {
-				return err
-			}
-			if err := runPrune(); err != nil {
-				return err
-			}
+		if jsonOutput {
+			indexSize := getFileSize(dbPath)
+			return (output.JSONFormatter{}).WriteJSON(os.Stdout, output.IndexPayload{
+				Path:           path,
+				TotalFiles:     result.TotalFiles,
+				IndexedFiles:   result.IndexedFiles,
+				SkippedFiles:   result.SkippedFiles,
+				Errors:         result.Errors,
+				ErrorCounts:    result.ErrorCounts,
+				FilesSize:      result.TotalBytes,
+				FilesSizeHuman: indexer.FormatBytes(result.TotalBytes),
+				IndexSize:      indexSize,
+				IndexSizeHuman: indexer.FormatBytes(indexSize),
+				PrunedFiles:    pruned,
+			})
+		}
+		if silent {
+			return nil
+		}
 
-			// Print summary
-			fmt.Printf("\033[1;32m✓ Indexing complete\033[0m\n")
-			fmt.Printf("  Total files:   %d\n", result.TotalFiles)
-			fmt.Printf("  Indexed:       %d\n", result.IndexedFiles)
-			fmt.Printf("  Skipped:       %d (unchanged)\n", result.SkippedFiles)
-			if pruneMissing {
-				fmt.Printf("  Pruned:        %d (missing files)\n", pruned)
-			}
-			fmt.Printf("  Files size:    %s\n", indexer.FormatBytes(result.TotalBytes))
-			fmt.Printf("  Index size:    %s\n", indexer.FormatBytes(getFileSize(dbPath)))
-			if result.Errors > 0 {
-				fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
-				for kind, count := range result.ErrorCounts {
-					fmt.Printf("    %-12s %d\n", kind+":", count)
-				}
+		// Print summary
+		fmt.Printf("\033[1;32m✓ Indexing complete\033[0m\n")
+		fmt.Printf("  Total files:   %d\n", result.TotalFiles)
+		fmt.Printf("  Indexed:       %d\n", result.IndexedFiles)
+		fmt.Printf("  Skipped:       %d (unchanged)\n", result.SkippedFiles)
+		if pruneMissing {
+			fmt.Printf("  Pruned:        %d (missing files)\n", pruned)
+		}
+		fmt.Printf("  Files size:    %s\n", indexer.FormatBytes(result.TotalBytes))
+		fmt.Printf("  Index size:    %s\n", indexer.FormatBytes(getFileSize(dbPath)))
+		if result.Errors > 0 {
+			fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
+			for kind, count := range result.ErrorCounts {
+				fmt.Printf("    %-12s %d\n", kind+":", count)
 			}
 		}
 

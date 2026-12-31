@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -149,7 +150,9 @@ func (idx *Indexer) Index(root string, progress ProgressCallback) (*IndexResult,
 }
 
 // CleanupMissing removes files from the index that no longer exist on disk,
-// strictly scoped to paths under root.
+// strictly scoped to paths under root. Existence is checked with os.Lstat so
+// that a symlink entry is only pruned when the symlink itself is gone; a
+// dangling symlink (target removed, link still present) is retained.
 func (idx *Indexer) CleanupMissing(root string) (int, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -161,7 +164,7 @@ func (idx *Indexer) CleanupMissing(root string) (int, error) {
 	}
 	var missing []string
 	for _, p := range paths {
-		if _, err := os.Stat(p); os.IsNotExist(err) {
+		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
 			missing = append(missing, p)
 		}
 	}

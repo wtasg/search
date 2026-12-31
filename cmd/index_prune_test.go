@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/spf13/pflag"
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/output"
 )
@@ -57,7 +61,15 @@ func restoreIndexFlags(s indexFlagState) {
 
 	for _, name := range []string{"db", "config", "features", "silent", "json", "prune",
 		"include-sensitive", "force-hash", "max-size", "exclude", "allow-sensitive"} {
-		if f := indexCmd.Flags().Lookup(name); f != nil {
+		// db, config and features are persistent flags owned by rootCmd;
+		// the rest are local to indexCmd.
+		var f *pflag.Flag
+		if pf := rootCmd.PersistentFlags().Lookup(name); pf != nil {
+			f = pf
+		} else {
+			f = indexCmd.Flags().Lookup(name)
+		}
+		if f != nil {
 			f.Changed = false
 		}
 	}
@@ -85,6 +97,7 @@ func runIndexCmdWithJSON(t *testing.T, root, dbFile string, prune bool) output.I
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer r.Close()
 	os.Stdout = w
 
 	rootCmd.SetArgs(args)
@@ -101,6 +114,47 @@ func runIndexCmdWithJSON(t *testing.T, root, dbFile string, prune bool) output.I
 		t.Fatalf("decoding JSON output: %v", err)
 	}
 	return payload
+}
+
+// runIndexCmdWithOutput executes `search index` against a temporary database
+// and returns everything written to stdout.
+func runIndexCmdWithOutput(t *testing.T, root, dbFile string, prune bool) string {
+	t.Helper()
+
+	saved := captureIndexFlags()
+	t.Cleanup(func() { restoreIndexFlags(saved) })
+
+	// Neutralize user environment so config/env overlays cannot interfere.
+	t.Setenv("SEARCH_DB_PATH", "")
+	t.Setenv("SEARCH_FEATURES", "")
+
+	args := []string{"index", root, "--db", dbFile, "--config", filepath.Join(t.TempDir(), "none.toml")}
+	if prune {
+		args = append(args, "--prune")
+	}
+
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	os.Stdout = w
+
+	rootCmd.SetArgs(args)
+	execErr := rootCmd.Execute()
+
+	w.Close()
+	os.Stdout = origStdout
+	if execErr != nil {
+		t.Fatalf("index command failed: %v", execErr)
+	}
+
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatalf("reading command output: %v", err)
+	}
+	return buf.String()
 }
 
 func TestIndexPruneRemovesMissingFiles(t *testing.T) {
@@ -225,5 +279,80 @@ func TestIndexPruneScopedToIndexedPath(t *testing.T) {
 	}
 	if rec == nil {
 		t.Fatal("pruning rootA must not touch entries under rootB")
+	}
+}
+
+func TestIndexPruneHumanSummary(t *testing.T) {
+	base := t.TempDir()
+	dbFile := filepath.Join(base, "summary.db")
+	root := filepath.Join(base, "root")
+	if err := os.MkdirAll(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	keep := filepath.Join(root, "keep.txt")
+	gone := filepath.Join(root, "gone.txt")
+	for p, body := range map[string]string{
+		keep: "keep this content",
+		gone: "this file will be deleted",
+	} {
+		if err := os.WriteFile(p, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// First run: human summary must not mention pruning.
+	out := runIndexCmdWithOutput(t, root, dbFile, false)
+	if strings.Contains(out, "Pruned:") {
+		t.Fatalf("summary without --prune must not mention pruning:\n%s", out)
+	}
+
+	// Delete a file; --prune must report it in the human summary.
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	out = runIndexCmdWithOutput(t, root, dbFile, true)
+	if !strings.Contains(out, "Pruned:        1 (missing files)") {
+		t.Fatalf("expected pruned line in summary, got:\n%s", out)
+	}
+}
+
+func TestIndexPruneTrailingSlashRoot(t *testing.T) {
+	base := t.TempDir()
+	dbFile := filepath.Join(base, "slash.db")
+	root := filepath.Join(base, "root")
+	if err := os.MkdirAll(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	gone := filepath.Join(root, "gone.txt")
+	if err := os.WriteFile(gone, []byte("doomed content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if payload := runIndexCmdWithJSON(t, root, dbFile, false); payload.IndexedFiles != 1 {
+		t.Fatalf("index IndexedFiles = %d, want 1", payload.IndexedFiles)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	// A trailing slash on the root must not break root scoping.
+	payload := runIndexCmdWithJSON(t, root+string(filepath.Separator), dbFile, true)
+	if payload.PrunedFiles != 1 {
+		t.Fatalf("prune with trailing slash PrunedFiles = %d, want 1", payload.PrunedFiles)
+	}
+
+	database, err := db.New(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	rec, err := database.GetFileByPath(gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec != nil {
+		t.Fatal("expected pruned entry to be gone from index")
 	}
 }
