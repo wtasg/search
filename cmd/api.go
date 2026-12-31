@@ -4,15 +4,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/search"
+	"github.com/wtasg/search/internal/security"
 )
 
 var (
+	apiHost string
 	apiPort int
 )
 
@@ -109,19 +112,33 @@ var apiCmd = &cobra.Command{
 			json.NewEncoder(w).Encode(jsonResults)
 		})
 
-		addr := fmt.Sprintf(":%d", apiPort)
+		secCfg, err := prepareServerSecurity(apiHost, featureRegistry)
+		if err != nil {
+			return err
+		}
+
+		handler := security.Chain(
+			mux,
+			security.SecurityHeadersMiddleware(),
+			security.HostOriginMiddleware([]string{apiHost}),
+			security.BearerAuthMiddleware(secCfg.apiToken),
+		)
+
+		addr := net.JoinHostPort(apiHost, strconv.Itoa(apiPort))
 
 		fmt.Printf("\033[1;32m✓ Search API server starting\033[0m\n")
-		fmt.Printf("  Endpoint: http://localhost%s/q?q=<query>\n", addr)
+		fmt.Printf("  Endpoint: http://%s/q?q=<query>\n", addr)
 		fmt.Printf("  Database: %s\n", dbPath)
+		printAuthBanner(secCfg)
 		fmt.Println()
 		fmt.Println("Press Ctrl+C to stop")
 
-		return http.ListenAndServe(addr, mux)
+		return http.ListenAndServe(addr, handler)
 	},
 }
 
 func init() {
+	apiCmd.Flags().StringVar(&apiHost, "host", "127.0.0.1", "Host/interface to bind (non-loopback requires feature allow_external_bind)")
 	apiCmd.Flags().IntVar(&apiPort, "port", 7997, "Port to listen on")
 	rootCmd.AddCommand(apiCmd)
 }

@@ -25,7 +25,8 @@ search/
 │   ├── root.go          # CLI commands (index, query, status, version, --features)
 │   ├── root_test.go     # CLI helper unit tests
 │   ├── features_test.go # Feature flag CLI wiring tests
-│   ├── serve.go         # Web server command (--ui, --ui-dir)
+│   ├── serve.go         # Web server command (--host, --ui, --ui-dir)
+│   ├── server_security.go # Shared bind-host validation & Bearer token setup
 │   ├── api.go           # API server command
 │   ├── ui_vanilla.go    # Embedded vanilla web UI provider (default)
 │   ├── ui_react.go      # Embedded React UI provider (-tags react_ui)
@@ -60,6 +61,9 @@ search/
 │   ├── search/
 │   │   ├── search.go    # Search engine & FTS5 query sanitizer
 │   │   └── search_test.go
+│   ├── security/
+│   │   ├── security.go  # PathAuthorizer, binary detection, HTTP middleware
+│   │   └── security_test.go
 │   └── webui/
 │       ├── provider.go  # AssetProvider interface, Registry, SPAHandler
 │       └── provider_test.go

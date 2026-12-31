@@ -17,12 +17,14 @@ import (
 	"github.com/wtasg/search/internal/indexer"
 	"github.com/wtasg/search/internal/scanner"
 	"github.com/wtasg/search/internal/search"
+	"github.com/wtasg/search/internal/security"
 )
 
 // Server holds the API server state
 type Server struct {
 	db            *db.DB
 	dbPath        string
+	authorizer    security.PathAuthorizer
 	mu            sync.RWMutex
 	indexing      bool
 	indexPath     string
@@ -33,12 +35,43 @@ type Server struct {
 	}
 }
 
-// NewServer creates a new API server
-func NewServer(database *db.DB, dbPath string) *Server {
-	return &Server{
+type dbFileLookup struct {
+	db *db.DB
+}
+
+func (l dbFileLookup) Exists(path string) (bool, error) {
+	rec, err := l.db.GetFileByPath(path)
+	if err != nil {
+		return false, err
+	}
+	return rec != nil, nil
+}
+
+// ServerOption configures optional dependencies on Server.
+type ServerOption func(*Server)
+
+// WithPathAuthorizer injects a custom PathAuthorizer for /api/file.
+func WithPathAuthorizer(authorizer security.PathAuthorizer) ServerOption {
+	return func(s *Server) {
+		s.authorizer = authorizer
+	}
+}
+
+// NewServer creates a new API server.
+func NewServer(database *db.DB, dbPath string, opts ...ServerOption) *Server {
+	s := &Server{
 		db:     database,
 		dbPath: dbPath,
 	}
+	if database != nil {
+		s.authorizer = security.NewIndexPathAuthorizer(dbFileLookup{db: database})
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 // SearchResult for JSON response
@@ -260,10 +293,22 @@ func (s *Server) HandleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Security: ensure path exists and is readable
-	absPath, err := filepath.Abs(filePath)
+	// Authorize path via injected PathAuthorizer (checks symlink resolution + index membership).
+	if s.authorizer == nil {
+		http.Error(w, "File preview disabled", http.StatusForbidden)
+		return
+	}
+	absPath, err := s.authorizer.Authorize(filePath)
 	if err != nil {
-		http.Error(w, "Invalid path", http.StatusBadRequest)
+		if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "File not found", http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, security.ErrPathNotAllowed) {
+			http.Error(w, "File not allowed", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "Failed to authorize file", http.StatusInternalServerError)
 		return
 	}
 
@@ -278,10 +323,12 @@ func (s *Server) HandleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
 	// Limit file size for preview
 	maxSize := int64(1 << 20) // 1MB
 	if info.Size() > maxSize {
-		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte(fmt.Sprintf("[File too large for preview: %s]", indexer.FormatBytes(info.Size()))))
 		return
 	}
@@ -293,9 +340,15 @@ func (s *Server) HandleFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	content, err := io.ReadAll(file)
+	content, err := io.ReadAll(io.LimitReader(file, maxSize))
 	if err != nil {
 		http.Error(w, "Cannot read file", http.StatusInternalServerError)
+		return
+	}
+
+	if security.IsBinaryContent(content) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write([]byte("[Binary file preview not supported]"))
 		return
 	}
 

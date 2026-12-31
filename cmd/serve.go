@@ -2,19 +2,23 @@ package cmd
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/api"
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/features"
+	"github.com/wtasg/search/internal/security"
 	"github.com/wtasg/search/internal/webui"
 )
 
 var (
+	serveHost   string
 	servePort   int
 	openBrowser bool
 	uiMode      string
@@ -96,16 +100,22 @@ var serveCmd = &cobra.Command{
 			return fmt.Errorf("failed to load web assets: %w", err)
 		}
 
+		secCfg, err := prepareServerSecurity(serveHost, featureRegistry)
+		if err != nil {
+			return err
+		}
+
 		// Setup routes
 		mux := http.NewServeMux()
 
 		// API routes
-		mux.HandleFunc("/api/search", server.HandleSearch)
-		mux.HandleFunc("/q", server.HandleQuickSearch)
-		mux.HandleFunc("/api/status", server.HandleStatus)
-		mux.HandleFunc("/api/file", server.HandleFile)
-		mux.HandleFunc("/api/index", server.HandleIndex)
-		mux.HandleFunc("/api/settings", server.HandleSettings)
+		apiAuth := security.BearerAuthMiddleware(secCfg.apiToken)
+		mux.Handle("/api/search", apiAuth(http.HandlerFunc(server.HandleSearch)))
+		mux.Handle("/q", apiAuth(http.HandlerFunc(server.HandleQuickSearch)))
+		mux.Handle("/api/status", apiAuth(http.HandlerFunc(server.HandleStatus)))
+		mux.Handle("/api/file", apiAuth(http.HandlerFunc(server.HandleFile)))
+		mux.Handle("/api/index", apiAuth(http.HandlerFunc(server.HandleIndex)))
+		mux.Handle("/api/settings", apiAuth(http.HandlerFunc(server.HandleSettings)))
 
 		// Static files: keep vanilla UI routing unchanged; enable SPA fallback for React/custom UIs.
 		if provider.Name() == webui.DefaultUIName {
@@ -114,13 +124,20 @@ var serveCmd = &cobra.Command{
 			mux.Handle("/", webui.SPAHandler(webFS))
 		}
 
-		addr := fmt.Sprintf(":%d", servePort)
-		url := fmt.Sprintf("http://localhost%s", addr)
+		handler := security.Chain(
+			mux,
+			security.SecurityHeadersMiddleware(),
+			security.HostOriginMiddleware([]string{serveHost}),
+		)
+
+		addr := net.JoinHostPort(serveHost, strconv.Itoa(servePort))
+		url := fmt.Sprintf("http://%s", addr)
 
 		fmt.Printf("\033[1;32m✓ Search web interface starting\033[0m\n")
 		fmt.Printf("  URL:      %s\n", url)
 		fmt.Printf("  UI:       %s\n", provider.Name())
 		fmt.Printf("  Database: %s\n", dbPath)
+		printAuthBanner(secCfg)
 		fmt.Println()
 		fmt.Println("Press Ctrl+C to stop")
 
@@ -129,7 +146,7 @@ var serveCmd = &cobra.Command{
 			go openURL(url)
 		}
 
-		return http.ListenAndServe(addr, mux)
+		return http.ListenAndServe(addr, handler)
 	},
 }
 
@@ -149,6 +166,7 @@ func openURL(url string) {
 }
 
 func init() {
+	serveCmd.Flags().StringVar(&serveHost, "host", "127.0.0.1", "Host/interface to bind (non-loopback requires feature allow_external_bind)")
 	serveCmd.Flags().IntVar(&servePort, "port", 7979, "Port to listen on")
 	serveCmd.Flags().BoolVar(&openBrowser, "open", false, "Open browser automatically")
 	serveCmd.Flags().StringVar(&uiMode, "ui", "", "Web UI implementation: vanilla (default) or react (env: SEARCH_UI)")
