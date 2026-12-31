@@ -23,9 +23,10 @@ type FileInfo struct {
 
 // ScanOptions configures the scanner behavior
 type ScanOptions struct {
-	ExcludePatterns []string
-	MaxFileSize     int64 // Max size for content extraction
-	FollowSymlinks  bool
+	ExcludePatterns  []string
+	MaxFileSize      int64 // Max size for content extraction
+	FollowSymlinks   bool
+	RespectGitignore bool
 }
 
 // DefaultScanOptions returns sensible defaults
@@ -83,8 +84,9 @@ func DefaultScanOptions() ScanOptions {
 			"*.sqlite",
 			"*.sqlite3",
 		},
-		MaxFileSize:    1 << 20, // 1MB
-		FollowSymlinks: false,
+		MaxFileSize:      1 << 20, // 1MB
+		FollowSymlinks:   false,
+		RespectGitignore: true,
 	}
 }
 
@@ -125,15 +127,26 @@ func Scan(root string, opts ScanOptions) (<-chan FileInfo, <-chan error) {
 		defer close(files)
 		defer close(errs)
 
+		var gi gitignoreMatcher
+
 		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil // Skip inaccessible paths
 			}
 
-			// Check exclusions
+			// Check exclusions (skip root itself)
 			name := d.Name()
-			for _, pattern := range opts.ExcludePatterns {
-				if matched, _ := filepath.Match(pattern, name); matched {
+			if path != root {
+				for _, pattern := range opts.ExcludePatterns {
+					if matched, _ := filepath.Match(pattern, name); matched {
+						if d.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+				}
+
+				if opts.RespectGitignore && gi.isIgnored(path, d.IsDir()) {
 					if d.IsDir() {
 						return filepath.SkipDir
 					}
@@ -142,6 +155,9 @@ func Scan(root string, opts ScanOptions) (<-chan FileInfo, <-chan error) {
 			}
 
 			if d.IsDir() {
+				if opts.RespectGitignore {
+					gi.pushDir(path)
+				}
 				return nil
 			}
 
