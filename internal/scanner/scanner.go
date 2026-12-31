@@ -32,19 +32,53 @@ type ScanOptions struct {
 func DefaultScanOptions() ScanOptions {
 	return ScanOptions{
 		ExcludePatterns: []string{
+			// Version control
 			".git",
 			".svn",
 			".hg",
+			// Dependencies & package manager caches
 			"node_modules",
+			"bower_components",
 			"vendor",
+			".npm",
+			".yarn",
+			".pnpm-store",
+			".bun",
+			".pip",
+			".cargo",
+			".rustup",
+			".gradle",
+			".m2",
+			// Python environments & caches
 			"__pycache__",
 			".venv",
 			"venv",
-			".idea",
-			".vscode",
+			".pytest_cache",
+			".mypy_cache",
+			".ruff_cache",
+			".tox",
+			".nox",
+			// General, tool & build caches
+			".cache",
+			".parcel-cache",
+			".turbo",
+			".eslintcache",
+			".terraform",
+			// Build outputs & artifacts
 			"dist",
 			"build",
+			"out",
+			"target",
+			"coverage",
+			".next",
+			".nuxt",
+			".svelte-kit",
+			".angular",
+			// Editors & OS metadata
+			".idea",
+			".vscode",
 			".DS_Store",
+			// Databases
 			"*.db",
 			"*.sqlite",
 			"*.sqlite3",
