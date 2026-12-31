@@ -37,7 +37,7 @@ graph TB
     WEB --> WEBSRV
     API --> APISRV
     WEBSRV --> HANDLER
-    APISRV --> SRC
+    APISRV --> HANDLER
     CMD --> IDX
     CMD --> SRC
     HANDLER --> IDX
@@ -258,7 +258,12 @@ graph TB
 |----------|--------|---------|----------|
 | `/q` | GET | `?q=&limit=&ext=&path=` | `SearchResult[]` (includes `extension` and legacy `ext` alias) |
 
-Both `search serve` (`RegisterAPIRoutes`) and `search api` (`RegisterQuickRoutes`) share the single handler implementation in `internal/api`.
+Both `search serve` (`RegisterAPIRoutes`) and `search api` (`RegisterQuickRoutes`) share the single handler implementation in `internal/api` (including `<mark>`/`</mark>` snippet highlighting on `/q`).
+
+### Configuration & Output (`internal/config`, `internal/output`)
+
+- `internal/config`: `ConfigProvider` interface + `FileProvider` reading `$XDG_CONFIG_HOME/search/config.toml` with env overlay (`ApplyEnv`) and `defaults < config < env < CLI` precedence.
+- `internal/output`: `OutputFormatter` / `JSONFormatter` producing clean, ANSI-free JSON for `search query`, `search status`, and `search index`.
 
 ### Feature Flags (`internal/features`)
 

@@ -102,7 +102,6 @@ func getFileSize(path string) int64 {
 
 var (
 	configPath      string
-	appConfig       = config.DefaultConfig()
 	dbPath          string
 	excludes        []string
 	maxFileSize     int64
@@ -157,9 +156,9 @@ func resolveFeaturesWithConfig(configFlags map[string]bool, getenv func(string) 
 	return reg, nil
 }
 
-func formatFeatureFlags(reg *features.Registry) string {
+func featureStatesToOutput(reg *features.Registry) []output.FeatureState {
 	if reg == nil {
-		return ""
+		return nil
 	}
 	snaps := reg.Snapshot()
 	items := make([]output.FeatureState, len(snaps))
@@ -170,7 +169,11 @@ func formatFeatureFlags(reg *features.Registry) string {
 			Source:  s.Source,
 		}
 	}
-	return output.FormatFeatureFlagsText(items)
+	return items
+}
+
+func formatFeatureFlags(reg *features.Registry) string {
+	return output.FormatFeatureFlagsText(featureStatesToOutput(reg))
 }
 
 func applyConfigDefaults(cmd *cobra.Command, cfg config.Config) {
@@ -180,8 +183,8 @@ func applyConfigDefaults(cmd *cobra.Command, cfg config.Config) {
 	if cfg.MaxFileSize > 0 && cmd.Name() == "index" && !cmd.Flags().Changed("max-size") {
 		maxFileSize = cfg.MaxFileSize
 	}
-	if len(cfg.Excludes) > 0 && cmd.Name() == "index" {
-		excludes = append(append([]string{}, cfg.Excludes...), excludes...)
+	if len(cfg.Excludes) > 0 && cmd.Name() == "index" && !cmd.Flags().Changed("exclude") {
+		excludes = append([]string{}, cfg.Excludes...)
 	}
 	if cmd.Name() == "serve" {
 		if cfg.ServeHost != "" && !cmd.Flags().Changed("host") {
@@ -218,7 +221,9 @@ Usage:
 		if err != nil {
 			return err
 		}
-		appConfig = cfg
+		if err := cfg.ApplyEnv(os.Getenv); err != nil {
+			return err
+		}
 		applyConfigDefaults(cmd, cfg)
 
 		reg, err := resolveFeaturesWithConfig(cfg.Features, os.Getenv, featuresFlag)
@@ -437,15 +442,6 @@ var statusCmd = &cobra.Command{
 			if !stats.IndexedAt.IsZero() {
 				lastIndexed = stats.IndexedAt.Format(time.RFC3339)
 			}
-			snaps := featureRegistry.Snapshot()
-			featItems := make([]output.FeatureState, len(snaps))
-			for i, s := range snaps {
-				featItems[i] = output.FeatureState{
-					Name:    s.Name,
-					Enabled: s.Enabled,
-					Source:  s.Source,
-				}
-			}
 			return (output.JSONFormatter{}).WriteJSON(os.Stdout, output.StatusPayload{
 				DatabasePath:   dbPath,
 				TotalFiles:     stats.TotalFiles,
@@ -455,7 +451,7 @@ var statusCmd = &cobra.Command{
 				IndexSizeHuman: indexer.FormatBytes(indexSize),
 				LastIndexed:    lastIndexed,
 				Extensions:     stats.ExtensionCount,
-				Features:       featItems,
+				Features:       featureStatesToOutput(featureRegistry),
 			})
 		}
 

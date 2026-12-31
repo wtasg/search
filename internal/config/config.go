@@ -9,7 +9,10 @@ import (
 	"strings"
 )
 
-// Config holds user-configurable defaults loaded from config.toml.
+// ErrInvalidConfig is returned when a configuration file or env var fails validation.
+var ErrInvalidConfig = errors.New("invalid configuration")
+
+// Config holds user-configurable defaults loaded from config.toml and env vars.
 type Config struct {
 	DBPath      string
 	Roots       []string
@@ -80,6 +83,56 @@ func (p *FileProvider) Load() (Config, error) {
 	return ParseTOML(data)
 }
 
+// ApplyEnv overlays environment variable settings onto c.
+// Supported variables: SEARCH_DB_PATH, SEARCH_MAX_FILE_SIZE, SEARCH_EXCLUDES,
+// SEARCH_SERVE_HOST, SEARCH_SERVE_PORT, SEARCH_API_HOST, SEARCH_API_PORT.
+func (c *Config) ApplyEnv(getenv func(string) string) error {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if v := strings.TrimSpace(getenv("SEARCH_DB_PATH")); v != "" {
+		c.DBPath = v
+	}
+	if v := strings.TrimSpace(getenv("SEARCH_EXCLUDES")); v != "" {
+		parts := strings.Split(v, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		c.Excludes = out
+	}
+	if v := strings.TrimSpace(getenv("SEARCH_MAX_FILE_SIZE")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%w: SEARCH_MAX_FILE_SIZE=%q", ErrInvalidConfig, v)
+		}
+		c.MaxFileSize = n
+	}
+	if v := strings.TrimSpace(getenv("SEARCH_SERVE_HOST")); v != "" {
+		c.ServeHost = v
+	}
+	if v := strings.TrimSpace(getenv("SEARCH_SERVE_PORT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("%w: SEARCH_SERVE_PORT=%q", ErrInvalidConfig, v)
+		}
+		c.ServePort = n
+	}
+	if v := strings.TrimSpace(getenv("SEARCH_API_HOST")); v != "" {
+		c.APIHost = v
+	}
+	if v := strings.TrimSpace(getenv("SEARCH_API_PORT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("%w: SEARCH_API_PORT=%q", ErrInvalidConfig, v)
+		}
+		c.APIPort = n
+	}
+	return nil
+}
+
 // ParseTOML parses a minimal TOML subset (comments, sections, strings, ints,
 // bools, and string arrays) merged onto DefaultConfig.
 func ParseTOML(data []byte) (Config, error) {
@@ -101,7 +154,7 @@ func ParseTOML(data []byte) (Config, error) {
 
 		key, val, ok := strings.Cut(line, "=")
 		if !ok {
-			return cfg, fmt.Errorf("config line %d: expected key = value", lineNum)
+			return cfg, fmt.Errorf("%w: line %d: expected key = value", ErrInvalidConfig, lineNum)
 		}
 		key = strings.ToLower(strings.TrimSpace(key))
 		val = strings.TrimSpace(val)
@@ -121,76 +174,66 @@ func applyEntry(cfg *Config, section, key, val string, lineNum int) error {
 		case "db_path", "db":
 			s, err := parseString(val)
 			if err != nil {
-				return fmt.Errorf("config line %d (%s): %w", lineNum, key, err)
+				return fmt.Errorf("%w: line %d (%s): %v", ErrInvalidConfig, lineNum, key, err)
 			}
 			cfg.DBPath = s
 		case "roots":
 			arr, err := parseStringArray(val)
 			if err != nil {
-				return fmt.Errorf("config line %d (%s): %w", lineNum, key, err)
+				return fmt.Errorf("%w: line %d (%s): %v", ErrInvalidConfig, lineNum, key, err)
 			}
 			cfg.Roots = arr
 		case "excludes":
 			arr, err := parseStringArray(val)
 			if err != nil {
-				return fmt.Errorf("config line %d (%s): %w", lineNum, key, err)
+				return fmt.Errorf("%w: line %d (%s): %v", ErrInvalidConfig, lineNum, key, err)
 			}
 			cfg.Excludes = arr
 		case "max_file_size", "max_size":
 			n, err := strconv.ParseInt(val, 10, 64)
 			if err != nil {
-				return fmt.Errorf("config line %d (%s): invalid integer %q", lineNum, key, val)
+				return fmt.Errorf("%w: line %d (%s): invalid integer %q", ErrInvalidConfig, lineNum, key, val)
 			}
 			cfg.MaxFileSize = n
 		default:
-			return fmt.Errorf("config line %d: unknown key %q", lineNum, key)
+			return fmt.Errorf("%w: line %d: unknown key %q", ErrInvalidConfig, lineNum, key)
 		}
 
 	case "server", "serve":
-		switch key {
-		case "host":
-			s, err := parseString(val)
-			if err != nil {
-				return fmt.Errorf("config line %d (server.host): %w", lineNum, err)
-			}
-			cfg.ServeHost = s
-		case "port":
-			n, err := strconv.Atoi(val)
-			if err != nil {
-				return fmt.Errorf("config line %d (server.port): invalid integer %q", lineNum, val)
-			}
-			cfg.ServePort = n
-		default:
-			return fmt.Errorf("config line %d: unknown key %q in [%s]", lineNum, key, section)
-		}
+		return applyHostPort(section, key, val, lineNum, &cfg.ServeHost, &cfg.ServePort)
 
 	case "api":
-		switch key {
-		case "host":
-			s, err := parseString(val)
-			if err != nil {
-				return fmt.Errorf("config line %d (api.host): %w", lineNum, err)
-			}
-			cfg.APIHost = s
-		case "port":
-			n, err := strconv.Atoi(val)
-			if err != nil {
-				return fmt.Errorf("config line %d (api.port): invalid integer %q", lineNum, val)
-			}
-			cfg.APIPort = n
-		default:
-			return fmt.Errorf("config line %d: unknown key %q in [%s]", lineNum, key, section)
-		}
+		return applyHostPort(section, key, val, lineNum, &cfg.APIHost, &cfg.APIPort)
 
 	case "features":
 		b, err := strconv.ParseBool(strings.ToLower(val))
 		if err != nil {
-			return fmt.Errorf("config line %d (features.%s): invalid bool %q", lineNum, key, val)
+			return fmt.Errorf("%w: line %d (features.%s): invalid bool %q", ErrInvalidConfig, lineNum, key, val)
 		}
 		cfg.Features[key] = b
 
 	default:
-		return fmt.Errorf("config line %d: unknown section [%s]", lineNum, section)
+		return fmt.Errorf("%w: line %d: unknown section [%s]", ErrInvalidConfig, lineNum, section)
+	}
+	return nil
+}
+
+func applyHostPort(section, key, val string, lineNum int, host *string, port *int) error {
+	switch key {
+	case "host":
+		s, err := parseString(val)
+		if err != nil {
+			return fmt.Errorf("%w: line %d (%s.host): %v", ErrInvalidConfig, lineNum, section, err)
+		}
+		*host = s
+	case "port":
+		n, err := strconv.Atoi(val)
+		if err != nil {
+			return fmt.Errorf("%w: line %d (%s.port): invalid integer %q", ErrInvalidConfig, lineNum, section, val)
+		}
+		*port = n
+	default:
+		return fmt.Errorf("%w: line %d: unknown key %q in [%s]", ErrInvalidConfig, lineNum, key, section)
 	}
 	return nil
 }
@@ -242,14 +285,58 @@ func parseStringArray(val string) ([]string, error) {
 		return nil, nil
 	}
 
-	parts := strings.Split(inner, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		s, err := parseString(strings.TrimSpace(p))
+	var out []string
+	var cur strings.Builder
+	inQuotes := false
+	var quote byte
+
+	flush := func() error {
+		tok := strings.TrimSpace(cur.String())
+		cur.Reset()
+		if tok == "" {
+			return nil
+		}
+		s, err := parseString(tok)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		out = append(out, s)
+		return nil
+	}
+
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if inQuotes {
+			cur.WriteByte(c)
+			if c == '\\' && i+1 < len(inner) {
+				i++
+				cur.WriteByte(inner[i])
+				continue
+			}
+			if c == quote {
+				inQuotes = false
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuotes = true
+			quote = c
+			cur.WriteByte(c)
+			continue
+		}
+		if c == ',' {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	if inQuotes {
+		return nil, fmt.Errorf("unterminated string in array")
+	}
+	if err := flush(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

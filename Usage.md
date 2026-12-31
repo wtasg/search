@@ -251,9 +251,15 @@ api_auth_token = false
 allow_external_bind = false
 ```
 
+Supported environment variables (override `config.toml`): `SEARCH_DB_PATH`, `SEARCH_EXCLUDES` (comma-separated), `SEARCH_MAX_FILE_SIZE`, `SEARCH_SERVE_HOST`, `SEARCH_SERVE_PORT`, `SEARCH_API_HOST`, `SEARCH_API_PORT`.
+
 ### JSON Output
 
 `search query`, `search status`, and `search index` accept `--json` for machine-readable stdout (no ANSI escapes or progress bar noise):
+
+- `search query --json`: array of `{ path, name, extension, size, snippet, rank }`
+- `search status --json`: `{ databasePath, totalFiles, filesSize, filesSizeHuman, indexSize, indexSizeHuman, lastIndexed?, extensions?, features? }`
+- `search index --json`: `{ path, totalFiles, indexedFiles, skippedFiles, errors, filesSize, filesSizeHuman, indexSize, indexSizeHuman }`
 
 ```bash
 search query "TODO" --json | jq '.[].path'
@@ -278,7 +284,7 @@ search completion fish > ~/.config/fish/completions/search.fish
 
 ### Feature Flags
 
-Global feature flags can be inspected in `search status` and overridden via environment variables or the persistent `--features` flag (precedence: `default < env < CLI`):
+Global feature flags can be inspected in `search status` and overridden via `config.toml`, environment variables, or the persistent `--features` flag (precedence: `default < config < env < CLI`):
 
 ```bash
 # Enable the React UI via feature flag

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,14 +68,60 @@ api_auth_token = false
 }
 
 func TestParseTOMLRejectsInvalidInput(t *testing.T) {
-	if _, err := ParseTOML([]byte(`unknown_key = "x"`)); err == nil {
-		t.Fatal("expected error for unknown key")
+	if _, err := ParseTOML([]byte(`unknown_key = "x"`)); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for unknown key, got %v", err)
 	}
-	if _, err := ParseTOML([]byte("[bad_section]\na = 1")); err == nil {
-		t.Fatal("expected error for unknown section")
+	if _, err := ParseTOML([]byte("[bad_section]\na = 1")); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for unknown section, got %v", err)
 	}
-	if _, err := ParseTOML([]byte("[features]\nreact_ui = maybe")); err == nil {
-		t.Fatal("expected error for invalid bool")
+	if _, err := ParseTOML([]byte("[features]\nreact_ui = maybe")); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for invalid bool, got %v", err)
+	}
+}
+
+func TestParseStringArrayHandlesQuotedCommas(t *testing.T) {
+	cfg, err := ParseTOML([]byte(`excludes = ["a,b", 'c,d', "plain"]`))
+	if err != nil {
+		t.Fatalf("ParseTOML: %v", err)
+	}
+	want := []string{"a,b", "c,d", "plain"}
+	if !reflect.DeepEqual(cfg.Excludes, want) {
+		t.Fatalf("Excludes = %+v, want %+v", cfg.Excludes, want)
+	}
+}
+
+func TestApplyEnvPrecedence(t *testing.T) {
+	cfg, err := ParseTOML([]byte(`
+db_path = "/from/file.db"
+max_file_size = 1024
+[server]
+port = 8080
+`))
+	if err != nil {
+		t.Fatalf("ParseTOML: %v", err)
+	}
+	env := map[string]string{
+		"SEARCH_DB_PATH":    "/from/env.db",
+		"SEARCH_SERVE_PORT": "8888",
+		"SEARCH_EXCLUDES":   ".cache, dist",
+	}
+	if err := cfg.ApplyEnv(func(k string) string { return env[k] }); err != nil {
+		t.Fatalf("ApplyEnv: %v", err)
+	}
+	if cfg.DBPath != "/from/env.db" || cfg.ServePort != 8888 || cfg.MaxFileSize != 1024 {
+		t.Fatalf("unexpected cfg after env: %+v", cfg)
+	}
+	if !reflect.DeepEqual(cfg.Excludes, []string{".cache", "dist"}) {
+		t.Fatalf("unexpected Excludes: %+v", cfg.Excludes)
+	}
+
+	if err := cfg.ApplyEnv(func(k string) string {
+		if k == "SEARCH_API_PORT" {
+			return "nope"
+		}
+		return ""
+	}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for bad port, got %v", err)
 	}
 }
 

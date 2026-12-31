@@ -259,9 +259,7 @@ See [AGENT.md](AGENT.md) for module boundary, interface, decoupling, feature-fla
 
 ## Version Management
 
-Update version in these locations:
+Version, commit SHA, and build date are injected at build time via `-ldflags` into `cmd.AppVersion`, `cmd.GitCommit`, and `cmd.BuildDate` (configured in `Makefile`, `scripts/build-deb.sh`, and `scripts/install.sh`). Packaging metadata files still carry release versions:
 
-- `cmd/root.go`: `AppVersion` constant
-- `Makefile`: `VERSION` variable
 - `packaging/rpm/search.spec`: `Version` field
 - `packaging/deb/DEBIAN/control`: `Version` field
