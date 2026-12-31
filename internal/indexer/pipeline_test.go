@@ -148,7 +148,7 @@ func TestCleanupMissingScopedToRoot(t *testing.T) {
 	}
 }
 
-func TestCleanupMissingDanglingSymlinkRetained(t *testing.T) {
+func TestCleanupMissingDanglingSymlinkPruned(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "dangling.db")
 
@@ -176,25 +176,40 @@ func TestCleanupMissingDanglingSymlinkRetained(t *testing.T) {
 		t.Skipf("symlinks not supported on this platform: %v", err)
 	}
 
-	// The symlink itself still exists on disk, so its entry must be retained.
+	// os.Stat follows the link and reports the missing target. The default
+	// scanner skips symlinks, so the row could never be refreshed; it must be
+	// pruned rather than keep serving stale content.
 	removed, err := idx.CleanupMissing(root)
 	if err != nil {
 		t.Fatalf("CleanupMissing: %v", err)
 	}
-	if removed != 0 {
-		t.Fatalf("removed = %d, want 0 (dangling symlink still on disk)", removed)
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (dangling symlink has no indexable content)", removed)
+	}
+	rec, err := database.GetFileByPath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec != nil {
+		t.Fatal("expected dangling-symlink row to be pruned from index")
 	}
 
-	// Once the symlink itself is gone, the stale entry is pruned.
+	// If a real file reappears at the path, it is indexed again.
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	removed, err = idx.CleanupMissing(root)
-	if err != nil {
-		t.Fatalf("CleanupMissing: %v", err)
+	if err := os.WriteFile(p, []byte("fresh content"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if removed != 1 {
-		t.Fatalf("removed = %d, want 1 after symlink removal", removed)
+	if _, err := idx.Index(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = database.GetFileByPath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec == nil {
+		t.Fatal("expected recreated file to be indexed again")
 	}
 }
 
