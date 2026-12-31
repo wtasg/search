@@ -45,11 +45,20 @@ type DB struct {
 	conn *sql.DB
 }
 
-// New creates a new database connection
+// New creates a new database connection using DefaultOpener and enforces
+// restrictive 0700/0600 permissions on the directory, database, and WAL/SHM files.
 func New(dbPath string) (*DB, error) {
-	conn, err := sql.Open("sqlite3", dbPath+"?_fk=on")
+	return NewWithOpener(dbPath, DefaultOpener{})
+}
+
+// NewWithOpener creates a new database connection using the supplied DBOpener.
+func NewWithOpener(dbPath string, opener DBOpener) (*DB, error) {
+	if opener == nil {
+		opener = DefaultOpener{}
+	}
+	conn, err := opener.Open(dbPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open database: %w", err)
+		return nil, err
 	}
 
 	db := &DB{conn: conn}
@@ -57,6 +66,7 @@ func New(dbPath string) (*DB, error) {
 		conn.Close()
 		return nil, fmt.Errorf("failed to initialize schema: %w", err)
 	}
+	restrictDBFilePermissions(dbPath)
 
 	return db, nil
 }

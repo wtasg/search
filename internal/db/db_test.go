@@ -1,6 +1,7 @@
 package db
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -88,5 +89,32 @@ func TestDBLifecycleAndSearch(t *testing.T) {
 	}
 	if stats.TotalFiles != 1 {
 		t.Fatalf("expected 1 file after delete, got %d", stats.TotalFiles)
+	}
+}
+
+func TestDBRestrictivePermissions(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "secure-data")
+	dbPath := filepath.Join(dataDir, "search.db")
+
+	database, err := New(dbPath)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer database.Close()
+
+	dirInfo, err := os.Stat(dataDir)
+	if err != nil {
+		t.Fatalf("Stat dir: %v", err)
+	}
+	if perm := dirInfo.Mode().Perm(); perm != 0700 {
+		t.Errorf("data dir perm = %o, want 0700", perm)
+	}
+
+	fileInfo, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("Stat db: %v", err)
+	}
+	if perm := fileInfo.Mode().Perm(); perm != 0600 {
+		t.Errorf("db file perm = %o, want 0600", perm)
 	}
 }

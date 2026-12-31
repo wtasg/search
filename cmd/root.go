@@ -101,17 +101,18 @@ func getFileSize(path string) int64 {
 }
 
 var (
-	configPath      string
-	dbPath          string
-	excludes        []string
-	maxFileSize     int64
-	silent          bool
-	jsonOutput      bool
-	limit           int
-	extFilter       string
-	pathFilter      string
-	featuresFlag    string
-	featureRegistry = features.NewDefaultRegistry()
+	configPath       string
+	dbPath           string
+	excludes         []string
+	maxFileSize      int64
+	silent           bool
+	includeSensitive bool
+	jsonOutput       bool
+	limit            int
+	extFilter        string
+	pathFilter       string
+	featuresFlag     string
+	featureRegistry  = features.NewDefaultRegistry()
 )
 
 func defaultDBPath() string {
@@ -127,8 +128,8 @@ func defaultDBPath() string {
 	}
 
 	appDir := filepath.Join(dataDir, AppName)
-	// Create directory if it doesn't exist
-	if err := os.MkdirAll(appDir, 0755); err != nil {
+	// Create directory with restrictive permissions (owner only)
+	if err := os.MkdirAll(appDir, 0700); err != nil {
 		return ".search.db"
 	}
 	return filepath.Join(appDir, "search.db")
@@ -231,8 +232,18 @@ Usage:
 			return err
 		}
 		featureRegistry = reg
+		if err := resolveFeaturesOrFail(cmd); err != nil {
+			return err
+		}
 		return nil
 	},
+}
+
+func resolveFeaturesOrFail(_ *cobra.Command) error {
+	if featureRegistry != nil && featureRegistry.IsEnabled(features.FlagEncryptedDB) {
+		return db.ErrEncryptionUnavailable
+	}
+	return nil
 }
 
 // indexCmd indexes files in a directory
@@ -270,12 +281,16 @@ var indexCmd = &cobra.Command{
 		// Configure scanner options
 		opts := scanner.DefaultScanOptions()
 		opts.MaxFileSize = maxFileSize
+		if includeSensitive {
+			opts.SensitivityFilter = nil
+		}
 		if len(excludes) > 0 {
 			opts.ExcludePatterns = append(opts.ExcludePatterns, excludes...)
 		}
 
 		// Create indexer
 		idx := indexer.New(database, opts)
+		idx.SetSecretRedaction(featureRegistry.IsEnabled(features.FlagSecretRedaction))
 
 		var result *indexer.IndexResult
 
@@ -500,6 +515,7 @@ func init() {
 
 	// Index command flags
 	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")
+	indexCmd.Flags().BoolVar(&includeSensitive, "include-sensitive", false, "Index files matching the default sensitive-file deny list")
 	indexCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output result as JSON (suppresses progress output)")
 	indexCmd.Flags().StringArrayVar(&excludes, "exclude", nil, "Patterns to exclude (can be repeated)")
 	indexCmd.Flags().Int64Var(&maxFileSize, "max-size", 1<<20, "Max file size to index content (bytes)")

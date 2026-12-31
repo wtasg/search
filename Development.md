@@ -63,6 +63,9 @@ search/
 │   ├── output/
 │   │   ├── formatter.go # OutputFormatter interface (JSON / text)
 │   │   └── formatter_test.go
+│   ├── privacy/
+│   │   ├── sensitivity.go # SensitivityFilter deny list & secret redaction
+│   │   └── sensitivity_test.go
 │   ├── scanner/
 │   │   ├── scanner.go   # File system scanning & default excludes
 │   │   ├── gitignore.go # .gitignore matcher
