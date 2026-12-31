@@ -11,6 +11,7 @@ import (
 	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/indexer"
 	"github.com/wtasg/search/internal/scanner"
 	"github.com/wtasg/search/internal/search"
@@ -92,13 +93,15 @@ func getFileSize(path string) int64 {
 }
 
 var (
-	dbPath      string
-	excludes    []string
-	maxFileSize int64
-	silent      bool
-	limit       int
-	extFilter   string
-	pathFilter  string
+	dbPath          string
+	excludes        []string
+	maxFileSize     int64
+	silent          bool
+	limit           int
+	extFilter       string
+	pathFilter      string
+	featuresFlag    string
+	featureRegistry = features.NewDefaultRegistry()
 )
 
 func defaultDBPath() string {
@@ -121,6 +124,39 @@ func defaultDBPath() string {
 	return filepath.Join(appDir, "search.db")
 }
 
+func resolveFeatures(getenv func(string) string, csvFlag string) (*features.Registry, error) {
+	reg := features.NewDefaultRegistry()
+	if err := reg.ApplyEnv(getenv); err != nil {
+		return nil, err
+	}
+	if csvFlag != "" {
+		if err := reg.ApplyCSV(csvFlag, features.SourceCLI); err != nil {
+			return nil, err
+		}
+	}
+	return reg, nil
+}
+
+func formatFeatureFlags(reg *features.Registry) string {
+	if reg == nil {
+		return ""
+	}
+	flags := reg.Snapshot()
+	if len(flags) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\033[1mFeature flags:\033[0m\n")
+	for _, f := range flags {
+		state := "off"
+		if f.Enabled {
+			state = "on"
+		}
+		fmt.Fprintf(&b, "  %-15s %-4s (%s)\n", f.Name, state, f.Source)
+	}
+	return b.String()
+}
+
 // rootCmd is the base command
 var rootCmd = &cobra.Command{
 	Use:     "search",
@@ -133,6 +169,14 @@ Usage:
   search index <path>     Index files in a directory
   search query <term>     Search indexed files
   search status           Show index statistics`, AppVersion),
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		reg, err := resolveFeatures(os.Getenv, featuresFlag)
+		if err != nil {
+			return err
+		}
+		featureRegistry = reg
+		return nil
+	},
 }
 
 // indexCmd indexes files in a directory
@@ -323,6 +367,8 @@ var statusCmd = &cobra.Command{
 			}
 		}
 
+		fmt.Print(formatFeatureFlags(featureRegistry))
+
 		return nil
 	},
 }
@@ -342,6 +388,7 @@ var versionCmd = &cobra.Command{
 func init() {
 	// Global flags
 	rootCmd.PersistentFlags().StringVar(&dbPath, "db", defaultDBPath(), "Database file path")
+	rootCmd.PersistentFlags().StringVar(&featuresFlag, "features", "", "Comma-separated feature flag overrides (e.g., react_ui,-other; env: SEARCH_FEATURES)")
 
 	// Index command flags
 	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")

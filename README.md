@@ -76,7 +76,7 @@ flatpak install --user build/com.wtasg.Search-1.0.0.flatpak
 |---------|-------------|
 | `search index <path>` | Index files in a directory |
 | `search query <term>` | Search indexed files |
-| `search status` | Show index statistics |
+| `search status` | Show index statistics and active feature flags |
 | `search serve` | Start web interface (port 7979) |
 | `search api` | Start API server (port 7997) |
 | `search version` | Print version info |

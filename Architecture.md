@@ -2,6 +2,8 @@
 
 A comprehensive technical overview of the Search file indexer architecture.
 
+> Contributor and agent architecture rules (modularity, interfaces, decoupling, feature flags) are documented in [AGENT.md](AGENT.md).
+
 ## System Overview
 
 Search is a file indexing and full-text search application built in Go. It uses SQLite with FTS5 (Full-Text Search 5) for efficient text searching across indexed files.
@@ -255,6 +257,10 @@ graph TB
 | Endpoint | Method | Request | Response |
 |----------|--------|---------|----------|
 | `/q` | GET | `?q=&limit=&ext=&path=` | `Result[]` |
+
+### Feature Flags (`internal/features`)
+
+Feature flags are managed by a thread-safe `features.Registry` supporting defaults, config-map overrides (for future #20 config loading), environment variables (`SEARCH_FEATURE_<NAME>` auto-derived when `Flag.EnvVar` is omitted, plus `SEARCH_FEATURES`), and CLI overrides (`--features`). Active flags and their resolved sources are displayed in `search status`.
 
 ### Web Frontends (`internal/webui/`, `cmd/web/`, `web/`)
 
