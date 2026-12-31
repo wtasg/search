@@ -151,7 +151,6 @@ func SanitizeQuery(query string) string {
 	return strings.Join(terms, " AND ")
 }
 
-
 // formatSnippet formats the snippet for terminal display
 func formatSnippet(snippet string) string {
 	// Replace FTS5 highlight markers with ANSI colors
@@ -163,15 +162,15 @@ func formatSnippet(snippet string) string {
 // FormatResult formats a search result for display
 func FormatResult(r Result, showSnippet bool) string {
 	var sb strings.Builder
-	
+
 	sb.WriteString(fmt.Sprintf("\033[1;36m%s\033[0m", r.Path))
 	sb.WriteString("\n")
-	
+
 	if showSnippet && r.FormattedSnippet != "" {
 		sb.WriteString("  ")
 		sb.WriteString(r.FormattedSnippet)
 		sb.WriteString("\n")
 	}
-	
+
 	return sb.String()
 }
