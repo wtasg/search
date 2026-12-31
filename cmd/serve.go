@@ -1,24 +1,23 @@
 package cmd
 
 import (
-	"embed"
 	"fmt"
-	"io/fs"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/api"
 	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/webui"
 )
 
-//go:embed all:web
-var webAssets embed.FS
-
 var (
-	servePort int
+	servePort   int
 	openBrowser bool
+	uiMode      string
+	uiDir       string
 )
 
 // serveCmd starts the web server
@@ -26,8 +25,12 @@ var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start web interface",
 	Long:  "Start a local web server with a GUI for searching indexed files.",
-	Example: `  # Start on default port 7979
+	Example: `  # Start on default port 7979 (vanilla UI)
   search serve
+
+  # Start with the optional React UI (built with -tags react_ui or --ui-dir)
+  search serve --ui react
+  search serve --ui-dir ./web/dist
 
   # Start on custom port
   search serve --port 3000
@@ -48,8 +51,26 @@ var serveCmd = &cobra.Command{
 		// Create API server
 		server := api.NewServer(database, dbPath)
 
-		// Get web assets subfolder
-		webFS, err := fs.Sub(webAssets, "web")
+		// Resolve web UI asset provider (feature-flagged: vanilla default, optional react)
+		var provider webui.AssetProvider
+		if uiDir != "" {
+			provider = webui.NewDirProvider("custom", uiDir)
+		} else {
+			selected := uiMode
+			if selected == "" {
+				selected = os.Getenv("SEARCH_UI")
+			}
+			reg := webui.NewRegistry()
+			reg.Register(vanillaUIProvider{})
+			registerOptionalUIs(reg)
+
+			provider, err = reg.Get(selected)
+			if err != nil {
+				return fmt.Errorf("failed to select web UI: %w (build with -tags react_ui or pass --ui-dir)", err)
+			}
+		}
+
+		webFS, err := provider.FS()
 		if err != nil {
 			return fmt.Errorf("failed to load web assets: %w", err)
 		}
@@ -65,14 +86,15 @@ var serveCmd = &cobra.Command{
 		mux.HandleFunc("/api/index", server.HandleIndex)
 		mux.HandleFunc("/api/settings", server.HandleSettings)
 
-		// Static files
-		mux.Handle("/", http.FileServer(http.FS(webFS)))
+		// Static files (with SPA fallback for client-side routes)
+		mux.Handle("/", webui.SPAHandler(webFS))
 
 		addr := fmt.Sprintf(":%d", servePort)
 		url := fmt.Sprintf("http://localhost%s", addr)
 
 		fmt.Printf("\033[1;32m✓ Search web interface starting\033[0m\n")
 		fmt.Printf("  URL:      %s\n", url)
+		fmt.Printf("  UI:       %s\n", provider.Name())
 		fmt.Printf("  Database: %s\n", dbPath)
 		fmt.Println()
 		fmt.Println("Press Ctrl+C to stop")
@@ -104,5 +126,7 @@ func openURL(url string) {
 func init() {
 	serveCmd.Flags().IntVar(&servePort, "port", 7979, "Port to listen on")
 	serveCmd.Flags().BoolVar(&openBrowser, "open", false, "Open browser automatically")
+	serveCmd.Flags().StringVar(&uiMode, "ui", "", "Web UI implementation: vanilla (default) or react (env: SEARCH_UI)")
+	serveCmd.Flags().StringVar(&uiDir, "ui-dir", "", "Serve web UI static files from a local directory (e.g., web/dist)")
 	rootCmd.AddCommand(serveCmd)
 }
