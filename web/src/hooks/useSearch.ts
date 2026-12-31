@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchApiClient } from "../api";
+import { errorMessage } from "../lib/format";
 import { ApiError, type SearchOptions, type SearchResult } from "../types/api";
 
 const DEFAULT_DEBOUNCE_MS = 220;
@@ -65,11 +66,8 @@ export function useSearch(
         if (err instanceof ApiError) {
           setError(err.message);
           setErrorStatus(err.status);
-        } else if (err instanceof Error) {
-          setError(err.message);
-          setErrorStatus(null);
         } else {
-          setError("Search request failed");
+          setError(errorMessage(err, "Search request failed"));
           setErrorStatus(null);
         }
         setResults([]);

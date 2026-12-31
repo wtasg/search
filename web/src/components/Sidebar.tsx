@@ -10,7 +10,7 @@ import {
   Label,
   Progress,
 } from "@wtasnorg/ui";
-import { formatTimestamp } from "../lib/format";
+import { formatTimestamp, getIndexStaleness } from "../lib/format";
 import type { IndexStatus, SearchOptions, StatusResponse } from "../types/api";
 
 export interface SidebarProps {
@@ -59,6 +59,14 @@ export function Sidebar({
         .sort((a, b) => b[1] - a[1])
         .slice(0, 10)
     : [];
+
+  const staleness = status ? getIndexStaleness(status.indexedAt) : null;
+  const stalenessVariant =
+    staleness?.level === "fresh"
+      ? "secondary"
+      : staleness?.level === "stale"
+        ? "destructive"
+        : "outline";
 
   return (
     <aside
@@ -216,6 +224,16 @@ export function Sidebar({
               label="Last indexed"
               value={status ? formatTimestamp(status.indexedAt) : "—"}
             />
+            {staleness ? (
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-muted-foreground">Freshness</dt>
+                <dd>
+                  <Badge variant={stalenessVariant} className="text-[11px]">
+                    {staleness.label}
+                  </Badge>
+                </dd>
+              </div>
+            ) : null}
           </dl>
         )}
 

@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { Button, Input } from "@wtasnorg/ui";
 import { useTheme } from "@wtasnorg/ui/theming";
-import type { SearchOptions } from "../types/api";
+import type { SearchOptions, SearchScopeKey } from "../types/api";
 
 export interface HeaderProps {
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -21,7 +21,7 @@ export interface HeaderProps {
   onQueryChange: (query: string) => void;
   onSubmitSearch: () => void;
   onClearSearch: () => void;
-  onToggleOption: (key: "caseSensitive" | "searchFilename" | "searchContent" | "searchPath") => void;
+  onToggleOption: (key: SearchScopeKey) => void;
   onToggleSidebar: () => void;
 }
 

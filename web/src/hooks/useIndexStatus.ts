@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchApiClient } from "../api";
+import { errorMessage } from "../lib/format";
 import type { IndexStatus, StatusResponse } from "../types/api";
 
 const POLL_INTERVAL_MS = 500;
@@ -35,7 +36,7 @@ export function useIndexStatus(client: SearchApiClient): UseIndexStatusState {
       setStatus(data);
       setStatusError(null);
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "Failed to load index status");
+      setStatusError(errorMessage(err, "Failed to load index status"));
     }
   }, [client]);
 
@@ -50,7 +51,7 @@ export function useIndexStatus(client: SearchApiClient): UseIndexStatusState {
           await refreshStatus();
         }
       } catch (err) {
-        setIndexError(err instanceof Error ? err.message : "Failed to check indexing progress");
+        setIndexError(errorMessage(err, "Failed to check indexing progress"));
         stopPolling();
       }
     }, POLL_INTERVAL_MS);
@@ -99,7 +100,7 @@ export function useIndexStatus(client: SearchApiClient): UseIndexStatusState {
         });
         startPolling();
       } catch (err) {
-        setIndexError(err instanceof Error ? err.message : "Failed to start indexing");
+        setIndexError(errorMessage(err, "Failed to start indexing"));
       } finally {
         setStarting(false);
       }

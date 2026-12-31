@@ -44,7 +44,7 @@ flatpak run com.wtasg.Search
 
 ### Manual Build
 
-Build from source requires **Go 1.21+** and **GCC** (for CGO).
+Build from source requires **Go 1.26+** and **GCC** (for CGO), and optionally **Node.js 22+** for the React client.
 
 ```bash
 # Recommended: Use Makefile to ensure FTS5 support
@@ -153,8 +153,8 @@ search serve --db ~/projects.db
 
 - **Real-time search** with safe result highlighting (and keyboard navigation in React UI: `Cmd/Ctrl+K`, `↑`/`↓`, `Enter`)
 - **Filters** for extension, path, field scope (name/content/path/case), and result limit
-- **File preview** - click any result to view contents (with line numbers and copy path in React UI)
-- **Theme toggle** - light, dark, and system themes in the React UI
+- **File preview** - click any result to view contents (with line numbers, match highlighting, and copy path in React UI)
+- **Theme toggle** - light and dark modes in the React UI (defaults to OS preference)
 - **Index trigger** - re-index directories from the UI with live progress
 - **Status dashboard** - view file counts, files size, index size, and top extensions
 - **Persistent indexing** - continues even if browser is closed

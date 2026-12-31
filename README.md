@@ -36,7 +36,7 @@ search api --port 7997
 
 ### Manual Build
 
-Build from source requires **Go 1.21+** and **GCC**.
+Build from source requires **Go 1.26+** and **GCC** (plus **Node.js 22+** only for building the optional React client).
 
 ```bash
 git clone https://github.com/wtasg/search

@@ -45,7 +45,7 @@ func TestDirProviderValidation(t *testing.T) {
 
 func TestSPAHandler(t *testing.T) {
 	fsys := fstest.MapFS{
-		"index.html":   {Data: []byte("<html>spa</html>")},
+		"index.html":    {Data: []byte("<html>spa</html>")},
 		"assets/app.js": {Data: []byte("console.log(1)")},
 	}
 	h := SPAHandler(fsys)

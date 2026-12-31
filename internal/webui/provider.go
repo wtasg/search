@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// DefaultUIName is the fallback web UI provider name.
+const DefaultUIName = "vanilla"
+
 // AssetProvider supplies static filesystem assets for a web UI implementation.
 type AssetProvider interface {
 	Name() string
@@ -60,7 +63,7 @@ func (r *Registry) Register(p AssetProvider) {
 func (r *Registry) Get(name string) (AssetProvider, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	if key == "" {
-		key = "vanilla"
+		key = DefaultUIName
 	}
 	p, ok := r.providers[key]
 	if !ok {

@@ -261,7 +261,7 @@ graph TB
 Static assets are resolved through the `webui.AssetProvider` interface and `webui.Registry`, with `webui.SPAHandler` providing client-side fallback routing:
 
 1. **Vanilla UI (`cmd/web/`, default):** Plain HTML/CSS/JS embedded via `cmd/ui_vanilla.go`.
-2. **React UI (`web/`, optional via `--ui react` / `SEARCH_UI=react`):** React 19 + Vite + TypeScript + Tailwind CSS v4 + `@wtasnorg/ui` (npm package), embedded when built with `-tags react_ui` (`make build-react`) or served from disk via `--ui-dir`. Uses a typed `SearchApiClient` interface, debounced/abortable search hook, keyboard navigation (`Cmd/Ctrl+K`, `↑`/`↓`, `Enter`), safe snippet parsing (no `dangerouslySetInnerHTML`), Radix Dialog preview with line numbers, and light/dark/system themes.
+2. **React UI (`web/`, optional via `--ui react` / `SEARCH_UI=react`):** React 19 + Vite + TypeScript + Tailwind CSS v4 + `@wtasnorg/ui` (npm package), embedded when built with `-tags react_ui` (`make build-react`) or served from disk via `--ui-dir`. Uses a typed `SearchApiClient` interface, debounced/abortable search hook, keyboard navigation (`Cmd/Ctrl+K`, `↑`/`↓`, `Enter`), safe snippet & preview match highlighting (no `dangerouslySetInnerHTML`), Radix Dialog preview with line numbers, and light/dark themes (defaulting to OS preference).
 
 ## Data Flow
 

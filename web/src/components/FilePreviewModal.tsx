@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, Copy } from "lucide-react";
 import {
   Alert,
@@ -12,16 +12,29 @@ import {
   Spinner,
 } from "@wtasnorg/ui";
 import type { SearchApiClient } from "../api";
-import { formatBytes } from "../lib/format";
+import {
+  errorMessage,
+  extractHighlightTerms,
+  formatBytes,
+  highlightLineSegments,
+} from "../lib/format";
 import type { SearchResult } from "../types/api";
 
 export interface FilePreviewModalProps {
   client: SearchApiClient;
   file: SearchResult | null;
+  query: string;
+  caseSensitive?: boolean;
   onClose: () => void;
 }
 
-export function FilePreviewModal({ client, file, onClose }: FilePreviewModalProps) {
+export function FilePreviewModal({
+  client,
+  file,
+  query,
+  caseSensitive = false,
+  onClose,
+}: FilePreviewModalProps) {
   const [content, setContent] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +60,7 @@ export function FilePreviewModal({ client, file, onClose }: FilePreviewModalProp
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Failed to load file preview");
+        setError(errorMessage(err, "Failed to load file preview"));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -68,6 +81,7 @@ export function FilePreviewModal({ client, file, onClose }: FilePreviewModalProp
   };
 
   const lines = content ? content.split("\n") : [];
+  const highlightTerms = useMemo(() => extractHighlightTerms(query), [query]);
 
   return (
     <Dialog open={Boolean(file)} onOpenChange={(open) => !open && onClose()}>
@@ -119,14 +133,29 @@ export function FilePreviewModal({ client, file, onClose }: FilePreviewModalProp
           ) : (
             <pre className="p-4 font-mono text-xs leading-relaxed text-foreground">
               <code>
-                {lines.map((line, i) => (
-                  <div key={i} className="grid grid-cols-[auto_1fr] gap-4">
-                    <span className="select-none text-end text-muted-foreground tabular-nums">
-                      {i + 1}
-                    </span>
-                    <span className="whitespace-pre-wrap break-words">{line || " "}</span>
-                  </div>
-                ))}
+                {lines.map((line, i) => {
+                  const segments = highlightLineSegments(line, highlightTerms, caseSensitive);
+                  return (
+                    <div key={i} className="grid grid-cols-[auto_1fr] gap-4">
+                      <span className="select-none text-end text-muted-foreground tabular-nums">
+                        {i + 1}
+                      </span>
+                      <span className="whitespace-pre-wrap break-words">
+                        {segments.length > 0
+                          ? segments.map((seg, idx) =>
+                              seg.highlighted ? (
+                                <mark key={idx} className="search-highlight">
+                                  {seg.text}
+                                </mark>
+                              ) : (
+                                <span key={idx}>{seg.text}</span>
+                              ),
+                            )
+                          : " "}
+                      </span>
+                    </div>
+                  );
+                })}
               </code>
             </pre>
           )}

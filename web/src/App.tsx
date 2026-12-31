@@ -8,7 +8,7 @@ import { Sidebar } from "./components/Sidebar";
 import { useIndexStatus } from "./hooks/useIndexStatus";
 import { useKeyboardNav } from "./hooks/useKeyboardNav";
 import { useSearch } from "./hooks/useSearch";
-import type { SearchOptions, SearchResult } from "./types/api";
+import type { SearchOptions, SearchResult, SearchScopeKey } from "./types/api";
 
 const THEME_STORAGE_KEY = "search.ui.theme";
 
@@ -62,12 +62,9 @@ export function App({ client }: AppProps) {
     setSelectedIndex(search.results.length > 0 ? 0 : -1);
   }, [search.results]);
 
-  const handleToggleOption = useCallback(
-    (key: "caseSensitive" | "searchFilename" | "searchContent" | "searchPath") => {
-      setOptions((prev) => ({ ...prev, [key]: !prev[key] }));
-    },
-    [],
-  );
+  const handleToggleOption = useCallback((key: SearchScopeKey) => {
+    setOptions((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
   const handleOptionsChange = useCallback((patch: Partial<SearchOptions>) => {
     setOptions((prev) => ({ ...prev, ...patch }));
@@ -139,6 +136,8 @@ export function App({ client }: AppProps) {
       <FilePreviewModal
         client={apiClient}
         file={previewFile}
+        query={search.lastQuery || query}
+        caseSensitive={options.caseSensitive}
         onClose={() => setPreviewFile(null)}
       />
     </ThemeProvider>

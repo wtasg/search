@@ -34,7 +34,20 @@ export class HttpSearchApiClient implements SearchApiClient {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
 
-  async search({ query, options, signal }: SearchParams): Promise<SearchResult[]> {
+  private async request(path: string, init?: RequestInit): Promise<Response> {
+    const response = await fetch(`${this.baseUrl}${path}`, init);
+    if (!response.ok) {
+      throw new ApiError(response.status, await readErrorMessage(response));
+    }
+    return response;
+  }
+
+  private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await this.request(path, init);
+    return response.json() as Promise<T>;
+  }
+
+  search({ query, options, signal }: SearchParams): Promise<SearchResult[]> {
     const params = new URLSearchParams({
       q: query,
       limit: String(options.limit || 20),
@@ -47,56 +60,31 @@ export class HttpSearchApiClient implements SearchApiClient {
     if (options.ext.trim()) params.set("ext", options.ext.trim());
     if (options.pathPrefix.trim()) params.set("path", options.pathPrefix.trim());
 
-    const response = await fetch(`${this.baseUrl}/api/search?${params.toString()}`, { signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, await readErrorMessage(response));
-    }
-    return response.json() as Promise<SearchResult[]>;
+    return this.requestJson<SearchResult[]>(`/api/search?${params.toString()}`, { signal });
   }
 
-  async getStatus(signal?: AbortSignal): Promise<StatusResponse> {
-    const response = await fetch(`${this.baseUrl}/api/status`, { signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, await readErrorMessage(response));
-    }
-    return response.json() as Promise<StatusResponse>;
+  getStatus(signal?: AbortSignal): Promise<StatusResponse> {
+    return this.requestJson<StatusResponse>("/api/status", { signal });
   }
 
   async getFilePreview(path: string, signal?: AbortSignal): Promise<string> {
-    const response = await fetch(
-      `${this.baseUrl}/api/file?path=${encodeURIComponent(path)}`,
-      { signal },
-    );
-    if (!response.ok) {
-      throw new ApiError(response.status, await readErrorMessage(response));
-    }
+    const response = await this.request(`/api/file?path=${encodeURIComponent(path)}`, { signal });
     return response.text();
   }
 
-  async getIndexStatus(signal?: AbortSignal): Promise<IndexStatus> {
-    const response = await fetch(`${this.baseUrl}/api/index`, { signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, await readErrorMessage(response));
-    }
-    return response.json() as Promise<IndexStatus>;
+  getIndexStatus(signal?: AbortSignal): Promise<IndexStatus> {
+    return this.requestJson<IndexStatus>("/api/index", { signal });
   }
 
   async startIndex(path: string): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/api/index`, {
+    await this.request("/api/index", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path }),
     });
-    if (!response.ok) {
-      throw new ApiError(response.status, await readErrorMessage(response));
-    }
   }
 
-  async getSettings(signal?: AbortSignal): Promise<SettingsResponse> {
-    const response = await fetch(`${this.baseUrl}/api/settings`, { signal });
-    if (!response.ok) {
-      throw new ApiError(response.status, await readErrorMessage(response));
-    }
-    return response.json() as Promise<SettingsResponse>;
+  getSettings(signal?: AbortSignal): Promise<SettingsResponse> {
+    return this.requestJson<SettingsResponse>("/api/settings", { signal });
   }
 }

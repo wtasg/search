@@ -20,16 +20,11 @@ body,
   }
 }
 
-/* Search match highlight inside safe React snippet spans */
+/* Search match highlight inside safe React snippet/preview spans */
 .search-highlight {
   border-radius: 0.2rem;
   padding: 0.05rem 0.2rem;
   font-weight: 600;
   background-color: color-mix(in srgb, var(--ui-color-warning-500, #eab308) 28%, transparent);
   color: inherit;
-}
-
-/* Tabular numerals for counters, sizes, and line numbers */
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
 }

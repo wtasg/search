@@ -86,8 +86,12 @@ var serveCmd = &cobra.Command{
 		mux.HandleFunc("/api/index", server.HandleIndex)
 		mux.HandleFunc("/api/settings", server.HandleSettings)
 
-		// Static files (with SPA fallback for client-side routes)
-		mux.Handle("/", webui.SPAHandler(webFS))
+		// Static files: keep vanilla UI routing unchanged; enable SPA fallback for React/custom UIs.
+		if provider.Name() == webui.DefaultUIName {
+			mux.Handle("/", http.FileServer(http.FS(webFS)))
+		} else {
+			mux.Handle("/", webui.SPAHandler(webFS))
+		}
 
 		addr := fmt.Sprintf(":%d", servePort)
 		url := fmt.Sprintf("http://localhost%s", addr)

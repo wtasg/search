@@ -32,6 +32,8 @@ export interface SettingsResponse {
   databasePath: string;
 }
 
+export type SearchScopeKey = "caseSensitive" | "searchFilename" | "searchContent" | "searchPath";
+
 export interface SearchOptions {
   caseSensitive: boolean;
   searchFilename: boolean;

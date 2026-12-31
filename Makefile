@@ -21,7 +21,7 @@ build:
 
 web-build:
 	@echo "Building React web client..."
-	cd web && npm run build
+	cd web && ( [ -d node_modules ] || npm ci ) && npm run build
 
 build-react: web-build
 	@echo "Building $(APP_NAME) v$(VERSION) with embedded React UI..."
