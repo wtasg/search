@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/privacy"
 	"github.com/wtasg/search/internal/scanner"
 )
 
@@ -24,9 +25,15 @@ type ProgressCallback func(current, total int64, currentFile string)
 
 // Indexer orchestrates file scanning and database insertion
 type Indexer struct {
-	db          *db.DB
-	opts        scanner.ScanOptions
-	maxFileSize int64
+	db            *db.DB
+	opts          scanner.ScanOptions
+	maxFileSize   int64
+	redactSecrets bool
+}
+
+// SetSecretRedaction enables or disables redacting common secret patterns before FTS indexing.
+func (idx *Indexer) SetSecretRedaction(enabled bool) {
+	idx.redactSecrets = enabled
 }
 
 // New creates a new Indexer
@@ -114,6 +121,9 @@ func (idx *Indexer) Index(root string, progress ProgressCallback) (*IndexResult,
 		if scanner.IsTextFile(file.Path) && file.Size > 0 && file.Size <= idx.maxFileSize {
 			content, err := scanner.ReadContent(file.Path, idx.maxFileSize)
 			if err == nil && content != "" {
+				if idx.redactSecrets {
+					content = privacy.RedactSecrets(content)
+				}
 				if err := idx.db.UpdateFTSContent(id, file.Path, file.Name, content); err != nil {
 					atomic.AddInt64(&result.Errors, 1)
 					continue

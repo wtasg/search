@@ -230,3 +230,61 @@ func TestGlobToRegexpCollapsesConsecutiveStars(t *testing.T) {
 		}
 	}
 }
+
+func TestScanExcludesSensitiveFilesByDefault(t *testing.T) {
+	root := t.TempDir()
+	sensitive := []string{
+		".env",
+		".env.local",
+		".ssh/id_rsa",
+		"certs/server.pem",
+		"keys/private.key",
+		"secrets.yaml",
+	}
+	safe := []string{"main.go", "README.md"}
+
+	for _, rel := range append(sensitive, safe...) {
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("secret"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scanPaths := func(opts ScanOptions) map[string]bool {
+		t.Helper()
+		files, errs := Scan(root, opts)
+		found := map[string]bool{}
+		for f := range files {
+			rel, _ := filepath.Rel(root, f.Path)
+			found[filepath.ToSlash(rel)] = true
+		}
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+
+	// Default options skip sensitive files
+	found := scanPaths(DefaultScanOptions())
+	for _, rel := range sensitive {
+		if found[rel] {
+			t.Errorf("expected sensitive file %q excluded by default", rel)
+		}
+	}
+	for _, rel := range safe {
+		if !found[rel] {
+			t.Errorf("expected safe file %q included", rel)
+		}
+	}
+
+	// Opt-out (SensitivityFilter: nil) includes them
+	opts := DefaultScanOptions()
+	opts.SensitivityFilter = nil
+	found = scanPaths(opts)
+	if !found[".env"] || !found[".ssh/id_rsa"] {
+		t.Errorf("expected sensitive files included when filter is nil, got %+v", found)
+	}
+}

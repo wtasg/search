@@ -53,6 +53,7 @@ search/
 │   │   └── config_test.go
 │   ├── db/
 │   │   ├── db.go        # SQLite + FTS5 database operations
+│   │   ├── encryption.go # DBOpener, KeyProvider & 0700/0600 permissions
 │   │   └── db_test.go
 │   ├── features/
 │   │   ├── features.go  # Feature-flag Registry & env/CSV parsing
@@ -63,6 +64,9 @@ search/
 │   ├── output/
 │   │   ├── formatter.go # OutputFormatter interface (JSON / text)
 │   │   └── formatter_test.go
+│   ├── privacy/
+│   │   ├── sensitivity.go # SensitivityFilter deny list & secret redaction
+│   │   └── sensitivity_test.go
 │   ├── scanner/
 │   │   ├── scanner.go   # File system scanning & default excludes
 │   │   ├── gitignore.go # .gitignore matcher

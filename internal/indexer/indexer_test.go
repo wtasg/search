@@ -69,3 +69,40 @@ func TestIndexerScanIndexSearchAndSkipUnchanged(t *testing.T) {
 		t.Fatalf("expected 1 hit for beta, got (%+v, %v)", hits, err)
 	}
 }
+
+func TestIndexerSecretRedaction(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "redact.db")
+
+	const secretToken = "AKIAIOSFODNN7EXAMPLE"
+	filePath := filepath.Join(root, "notes.txt")
+	if err := os.WriteFile(filePath, []byte("my token is "+secretToken+" and markerword"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := db.New(dbPath)
+	if err != nil {
+		t.Fatalf("db.New: %v", err)
+	}
+	defer database.Close()
+
+	idx := New(database, scanner.DefaultScanOptions())
+	idx.SetSecretRedaction(true)
+	if _, err := idx.Index(root, nil); err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+
+	engine := search.New(database)
+	hits, err := engine.Query(secretToken, search.DefaultOptions())
+	if err != nil {
+		t.Fatalf("Query secret: %v", err)
+	}
+	if len(hits) != 0 {
+		t.Fatalf("expected secret token redacted and unsearchable, got %+v", hits)
+	}
+
+	hits, err = engine.Query("markerword", search.DefaultOptions())
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("expected non-secret content searchable, got (%+v, %v)", hits, err)
+	}
+}

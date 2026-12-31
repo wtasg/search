@@ -360,6 +360,7 @@ BIN --> FLAT : build-flatpak.sh
 4. **Loopback Default**: `search serve` and `search api` bind to `127.0.0.1` by default (`--host`). Binding outside loopback requires feature flag `allow_external_bind`.
 5. **Host/Origin Protection**: `HostOriginMiddleware` blocks DNS rebinding (invalid `Host`) and cross-origin CSRF (including mismatched ports on `Origin`).
 6. **Optional Bearer Auth**: Feature flag `api_auth_token` enables constant-time `BearerAuthMiddleware` using `SEARCH_API_TOKEN` or a generated token printed on startup.
+7. **Privacy Safeguards (`internal/privacy`, `internal/db/encryption.go`)**: Default `SensitivityFilter` skips common credential/key files (`.env`, `.ssh/`, `id_rsa`, `*.pem`, `*.key`, etc.) unless `--include-sensitive` is passed. Database directories/files enforce `0700`/`0600` permissions. Optional `secret_redaction` redacts common high-entropy token formats before FTS indexing. `DBOpener` / `KeyProvider` define the boundary for future SQLCipher builds (`encrypted_db` fails fast with `db.ErrEncryptionUnavailable` on default builds).
 
 ## Performance Optimizations
 

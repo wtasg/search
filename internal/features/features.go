@@ -20,6 +20,8 @@ const (
 	FlagReactUI           = "react_ui"
 	FlagAPIAuthToken      = "api_auth_token"
 	FlagAllowExternalBind = "allow_external_bind"
+	FlagSecretRedaction   = "secret_redaction"
+	FlagEncryptedDB       = "encrypted_db"
 )
 
 // Feature flag resolution sources.
@@ -83,6 +85,16 @@ func NewDefaultRegistry() *Registry {
 	reg.Register(Flag{
 		Name:        FlagAllowExternalBind,
 		Description: "Allow binding HTTP servers to non-loopback addresses via --host",
+		Default:     false,
+	})
+	reg.Register(Flag{
+		Name:        FlagSecretRedaction,
+		Description: "Redact common secret/key patterns from indexed file content",
+		Default:     false,
+	})
+	reg.Register(Flag{
+		Name:        FlagEncryptedDB,
+		Description: "Require encrypted SQLite database backend (SQLCipher build)",
 		Default:     false,
 	})
 	return reg

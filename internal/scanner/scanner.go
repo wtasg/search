@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/wtasg/search/internal/privacy"
 )
 
 // FileInfo contains information about a scanned file
@@ -23,10 +25,11 @@ type FileInfo struct {
 
 // ScanOptions configures the scanner behavior
 type ScanOptions struct {
-	ExcludePatterns  []string
-	MaxFileSize      int64 // Max size for content extraction
-	FollowSymlinks   bool
-	RespectGitignore bool
+	ExcludePatterns   []string
+	MaxFileSize       int64 // Max size for content extraction
+	FollowSymlinks    bool
+	RespectGitignore  bool
+	SensitivityFilter privacy.SensitivityFilter
 }
 
 // DefaultScanOptions returns sensible defaults
@@ -84,9 +87,10 @@ func DefaultScanOptions() ScanOptions {
 			"*.sqlite",
 			"*.sqlite3",
 		},
-		MaxFileSize:      1 << 20, // 1MB
-		FollowSymlinks:   false,
-		RespectGitignore: true,
+		MaxFileSize:       1 << 20, // 1MB
+		FollowSymlinks:    false,
+		RespectGitignore:  true,
+		SensitivityFilter: privacy.NewDefaultFilter(),
 	}
 }
 
@@ -137,6 +141,13 @@ func Scan(root string, opts ScanOptions) (<-chan FileInfo, <-chan error) {
 			// Check exclusions (skip root itself)
 			name := d.Name()
 			if path != root {
+				if opts.SensitivityFilter != nil && opts.SensitivityFilter.IsSensitive(name, d.IsDir()) {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+
 				for _, pattern := range opts.ExcludePatterns {
 					if matched, _ := filepath.Match(pattern, name); matched {
 						if d.IsDir() {
