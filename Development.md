@@ -53,6 +53,7 @@ search/
 │   │   └── config_test.go
 │   ├── db/
 │   │   ├── db.go        # SQLite + FTS5 database operations
+│   │   ├── encryption.go # DBOpener, KeyProvider & 0700/0600 permissions
 │   │   └── db_test.go
 │   ├── features/
 │   │   ├── features.go  # Feature-flag Registry & env/CSV parsing

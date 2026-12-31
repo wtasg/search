@@ -69,6 +69,9 @@ var serveCmd = &cobra.Command{
   # Use custom database
   search serve --db ~/projects.db`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkEncryptedDBFlag(); err != nil {
+			return err
+		}
 		// Open database
 		database, err := db.New(dbPath)
 		if err != nil {

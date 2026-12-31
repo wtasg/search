@@ -253,16 +253,22 @@ func TestScanExcludesSensitiveFilesByDefault(t *testing.T) {
 		}
 	}
 
+	scanPaths := func(opts ScanOptions) map[string]bool {
+		t.Helper()
+		files, errs := Scan(root, opts)
+		found := map[string]bool{}
+		for f := range files {
+			rel, _ := filepath.Rel(root, f.Path)
+			found[filepath.ToSlash(rel)] = true
+		}
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+
 	// Default options skip sensitive files
-	files, errs := Scan(root, DefaultScanOptions())
-	found := map[string]bool{}
-	for f := range files {
-		rel, _ := filepath.Rel(root, f.Path)
-		found[filepath.ToSlash(rel)] = true
-	}
-	if err := <-errs; err != nil {
-		t.Fatal(err)
-	}
+	found := scanPaths(DefaultScanOptions())
 	for _, rel := range sensitive {
 		if found[rel] {
 			t.Errorf("expected sensitive file %q excluded by default", rel)
@@ -277,15 +283,7 @@ func TestScanExcludesSensitiveFilesByDefault(t *testing.T) {
 	// Opt-out (SensitivityFilter: nil) includes them
 	opts := DefaultScanOptions()
 	opts.SensitivityFilter = nil
-	files, errs = Scan(root, opts)
-	found = map[string]bool{}
-	for f := range files {
-		rel, _ := filepath.Rel(root, f.Path)
-		found[filepath.ToSlash(rel)] = true
-	}
-	if err := <-errs; err != nil {
-		t.Fatal(err)
-	}
+	found = scanPaths(opts)
 	if !found[".env"] || !found[".ssh/id_rsa"] {
 		t.Errorf("expected sensitive files included when filter is nil, got %+v", found)
 	}

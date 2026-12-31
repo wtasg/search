@@ -30,10 +30,13 @@ type DBOpener interface {
 // directory (0700) and file (0600) permissions.
 type DefaultOpener struct{}
 
-// Open ensures restrictive permissions on the data directory and database file,
-// then opens the SQLite connection.
+// Open ensures restrictive permissions on the data directory and database file
+// before opening the SQLite connection (avoiding a creation-time umask window).
 func (DefaultOpener) Open(dbPath string) (*sql.DB, error) {
 	if err := ensureSecureDir(filepath.Dir(dbPath)); err != nil {
+		return nil, err
+	}
+	if err := ensureSecureDBFile(dbPath); err != nil {
 		return nil, err
 	}
 	conn, err := sql.Open("sqlite3", dbPath+"?_fk=on")
@@ -41,6 +44,17 @@ func (DefaultOpener) Open(dbPath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 	return conn, nil
+}
+
+func ensureSecureDBFile(dbPath string) error {
+	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return fmt.Errorf("failed to create database file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(dbPath, 0600)
 }
 
 func ensureSecureDir(dir string) error {
@@ -53,11 +67,21 @@ func ensureSecureDir(dir string) error {
 	return os.Chmod(dir, 0700)
 }
 
-func restrictDBFilePermissions(dbPath string) {
+func restrictDBFilePermissions(dbPath string) error {
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		target := dbPath + suffix
-		if info, err := os.Stat(target); err == nil && !info.IsDir() {
-			_ = os.Chmod(target, 0600)
+		info, err := os.Stat(target)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if !info.IsDir() {
+			if err := os.Chmod(target, 0600); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }

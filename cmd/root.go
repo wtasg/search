@@ -15,6 +15,7 @@ import (
 	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/indexer"
 	"github.com/wtasg/search/internal/output"
+	"github.com/wtasg/search/internal/privacy"
 	"github.com/wtasg/search/internal/scanner"
 	"github.com/wtasg/search/internal/search"
 )
@@ -107,6 +108,7 @@ var (
 	maxFileSize      int64
 	silent           bool
 	includeSensitive bool
+	allowSensitive   []string
 	jsonOutput       bool
 	limit            int
 	extFilter        string
@@ -232,14 +234,11 @@ Usage:
 			return err
 		}
 		featureRegistry = reg
-		if err := resolveFeaturesOrFail(cmd); err != nil {
-			return err
-		}
 		return nil
 	},
 }
 
-func resolveFeaturesOrFail(_ *cobra.Command) error {
+func checkEncryptedDBFlag() error {
 	if featureRegistry != nil && featureRegistry.IsEnabled(features.FlagEncryptedDB) {
 		return db.ErrEncryptionUnavailable
 	}
@@ -266,7 +265,10 @@ var indexCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
 
-		// Validate path
+		// Validate path and encryption flag
+		if err := checkEncryptedDBFlag(); err != nil {
+			return err
+		}
 		if err := indexer.ValidatePath(path); err != nil {
 			return err
 		}
@@ -283,6 +285,8 @@ var indexCmd = &cobra.Command{
 		opts.MaxFileSize = maxFileSize
 		if includeSensitive {
 			opts.SensitivityFilter = nil
+		} else if len(allowSensitive) > 0 {
+			opts.SensitivityFilter = privacy.NewPatternFilter(privacy.DefaultDenyPatterns(), allowSensitive)
 		}
 		if len(excludes) > 0 {
 			opts.ExcludePatterns = append(opts.ExcludePatterns, excludes...)
@@ -377,6 +381,9 @@ var queryCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		query := strings.Join(args, " ")
 
+		if err := checkEncryptedDBFlag(); err != nil {
+			return err
+		}
 		// Open database
 		database, err := db.New(dbPath)
 		if err != nil {
@@ -439,6 +446,9 @@ var statusCmd = &cobra.Command{
   # Show status with custom database
   search status --db /path/to/custom.db`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkEncryptedDBFlag(); err != nil {
+			return err
+		}
 		// Open database
 		database, err := db.New(dbPath)
 		if err != nil {
@@ -516,6 +526,7 @@ func init() {
 	// Index command flags
 	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")
 	indexCmd.Flags().BoolVar(&includeSensitive, "include-sensitive", false, "Index files matching the default sensitive-file deny list")
+	indexCmd.Flags().StringArrayVar(&allowSensitive, "allow-sensitive", nil, "Override specific sensitive-file deny patterns (can be repeated)")
 	indexCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output result as JSON (suppresses progress output)")
 	indexCmd.Flags().StringArrayVar(&excludes, "exclude", nil, "Patterns to exclude (can be repeated)")
 	indexCmd.Flags().Int64Var(&maxFileSize, "max-size", 1<<20, "Max file size to index content (bytes)")

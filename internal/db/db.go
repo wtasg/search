@@ -66,7 +66,10 @@ func NewWithOpener(dbPath string, opener DBOpener) (*DB, error) {
 		conn.Close()
 		return nil, fmt.Errorf("failed to initialize schema: %w", err)
 	}
-	restrictDBFilePermissions(dbPath)
+	if err := restrictDBFilePermissions(dbPath); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("failed to restrict database permissions: %w", err)
+	}
 
 	return db, nil
 }

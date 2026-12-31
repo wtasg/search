@@ -298,6 +298,11 @@ search status --features -react_ui
 # Optional server security flags (defaults: both off, bind 127.0.0.1)
 search serve --features api_auth_token          # prints generated Bearer token (or uses SEARCH_API_TOKEN)
 search serve --host 0.0.0.0 --features allow_external_bind
+
+# Privacy safeguards (sensitive files skipped by default; DB dir 0700 / file 0600)
+search index ~/code --allow-sensitive .env.example
+search index ~/code --include-sensitive         # disable entire sensitive-file deny list
+search index ~/code --features secret_redaction # redact common key/token formats in content
 ```
 
 ### Default Exclusions

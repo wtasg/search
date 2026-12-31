@@ -31,6 +31,9 @@ var apiCmd = &cobra.Command{
   # Use custom database
   search api --db ~/projects.db`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkEncryptedDBFlag(); err != nil {
+			return err
+		}
 		database, err := db.New(dbPath)
 		if err != nil {
 			return fmt.Errorf("failed to open database: %w", err)
