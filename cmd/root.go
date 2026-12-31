@@ -10,21 +10,29 @@ import (
 	"github.com/rivo/uniseg"
 	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
+	"github.com/wtasg/search/internal/config"
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/indexer"
+	"github.com/wtasg/search/internal/output"
 	"github.com/wtasg/search/internal/scanner"
 	"github.com/wtasg/search/internal/search"
 )
 
 const (
 	// App metadata
-	AppName    = "search"
-	AppVersion = "1.0.0"
-	AppDesc    = "A fast file search indexer using SQLite FTS5"
+	AppName = "search"
+	AppDesc = "A fast file search indexer using SQLite FTS5"
 
 	// Fixed width for the left description part of the indexing progress line
 	progressDescWidth = 60
+)
+
+// Build-time metadata injected via -ldflags.
+var (
+	AppVersion = "dev"
+	GitCommit  = "unknown"
+	BuildDate  = "unknown"
 )
 
 func truncateToDisplayWidth(s string, maxWidth int) string {
@@ -93,10 +101,12 @@ func getFileSize(path string) int64 {
 }
 
 var (
+	configPath      string
 	dbPath          string
 	excludes        []string
 	maxFileSize     int64
 	silent          bool
+	jsonOutput      bool
 	limit           int
 	extFilter       string
 	pathFilter      string
@@ -125,7 +135,16 @@ func defaultDBPath() string {
 }
 
 func resolveFeatures(getenv func(string) string, csvFlag string) (*features.Registry, error) {
+	return resolveFeaturesWithConfig(nil, getenv, csvFlag)
+}
+
+func resolveFeaturesWithConfig(configFlags map[string]bool, getenv func(string) string, csvFlag string) (*features.Registry, error) {
 	reg := features.NewDefaultRegistry()
+	if len(configFlags) > 0 {
+		if err := reg.ApplyMap(configFlags, features.SourceConfig); err != nil {
+			return nil, err
+		}
+	}
 	if err := reg.ApplyEnv(getenv); err != nil {
 		return nil, err
 	}
@@ -137,24 +156,52 @@ func resolveFeatures(getenv func(string) string, csvFlag string) (*features.Regi
 	return reg, nil
 }
 
-func formatFeatureFlags(reg *features.Registry) string {
+func featureStatesToOutput(reg *features.Registry) []output.FeatureState {
 	if reg == nil {
-		return ""
+		return nil
 	}
-	flags := reg.Snapshot()
-	if len(flags) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("\n\033[1mFeature flags:\033[0m\n")
-	for _, f := range flags {
-		state := "off"
-		if f.Enabled {
-			state = "on"
+	snaps := reg.Snapshot()
+	items := make([]output.FeatureState, len(snaps))
+	for i, s := range snaps {
+		items[i] = output.FeatureState{
+			Name:    s.Name,
+			Enabled: s.Enabled,
+			Source:  s.Source,
 		}
-		fmt.Fprintf(&b, "  %-15s %-4s (%s)\n", f.Name, state, f.Source)
 	}
-	return b.String()
+	return items
+}
+
+func formatFeatureFlags(reg *features.Registry) string {
+	return output.FormatFeatureFlagsText(featureStatesToOutput(reg))
+}
+
+func applyConfigDefaults(cmd *cobra.Command, cfg config.Config) {
+	if cfg.DBPath != "" && !cmd.Flags().Changed("db") {
+		dbPath = cfg.DBPath
+	}
+	if cfg.MaxFileSize > 0 && cmd.Name() == "index" && !cmd.Flags().Changed("max-size") {
+		maxFileSize = cfg.MaxFileSize
+	}
+	if len(cfg.Excludes) > 0 && cmd.Name() == "index" && !cmd.Flags().Changed("exclude") {
+		excludes = append([]string{}, cfg.Excludes...)
+	}
+	if cmd.Name() == "serve" {
+		if cfg.ServeHost != "" && !cmd.Flags().Changed("host") {
+			serveHost = cfg.ServeHost
+		}
+		if cfg.ServePort > 0 && !cmd.Flags().Changed("port") {
+			servePort = cfg.ServePort
+		}
+	}
+	if cmd.Name() == "api" {
+		if cfg.APIHost != "" && !cmd.Flags().Changed("host") {
+			apiHost = cfg.APIHost
+		}
+		if cfg.APIPort > 0 && !cmd.Flags().Changed("port") {
+			apiPort = cfg.APIPort
+		}
+	}
 }
 
 // rootCmd is the base command
@@ -170,7 +217,16 @@ Usage:
   search query <term>     Search indexed files
   search status           Show index statistics`, AppVersion),
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		reg, err := resolveFeatures(os.Getenv, featuresFlag)
+		cfg, err := config.NewFileProvider(configPath).Load()
+		if err != nil {
+			return err
+		}
+		if err := cfg.ApplyEnv(os.Getenv); err != nil {
+			return err
+		}
+		applyConfigDefaults(cmd, cfg)
+
+		reg, err := resolveFeaturesWithConfig(cfg.Features, os.Getenv, featuresFlag)
 		if err != nil {
 			return err
 		}
@@ -223,12 +279,26 @@ var indexCmd = &cobra.Command{
 
 		var result *indexer.IndexResult
 
-		if silent {
-			// Silent mode - no progress output
+		if silent || jsonOutput {
+			// Silent or JSON mode - no progress output
 			var err error
 			result, err = idx.Index(path, nil)
 			if err != nil {
 				return err
+			}
+			if jsonOutput {
+				indexSize := getFileSize(dbPath)
+				return (output.JSONFormatter{}).WriteJSON(os.Stdout, output.IndexPayload{
+					Path:           path,
+					TotalFiles:     result.TotalFiles,
+					IndexedFiles:   result.IndexedFiles,
+					SkippedFiles:   result.SkippedFiles,
+					Errors:         result.Errors,
+					FilesSize:      result.TotalBytes,
+					FilesSizeHuman: indexer.FormatBytes(result.TotalBytes),
+					IndexSize:      indexSize,
+					IndexSizeHuman: indexer.FormatBytes(indexSize),
+				})
 			}
 		} else {
 			// Create progress bar with fixed-width description and bar
@@ -314,6 +384,21 @@ var queryCmd = &cobra.Command{
 			return fmt.Errorf("search failed: %w", err)
 		}
 
+		if jsonOutput {
+			items := make([]output.SearchResultItem, len(results))
+			for i, r := range results {
+				items[i] = output.SearchResultItem{
+					Path:      r.Path,
+					Name:      r.Name,
+					Extension: r.Extension,
+					Size:      r.Size,
+					Snippet:   r.Snippet,
+					Rank:      r.Rank,
+				}
+			}
+			return (output.JSONFormatter{}).WriteJSON(os.Stdout, items)
+		}
+
 		if len(results) == 0 {
 			fmt.Println("No results found.")
 			return nil
@@ -351,6 +436,25 @@ var statusCmd = &cobra.Command{
 			return fmt.Errorf("failed to get stats: %w", err)
 		}
 
+		if jsonOutput {
+			indexSize := getFileSize(dbPath)
+			lastIndexed := ""
+			if !stats.IndexedAt.IsZero() {
+				lastIndexed = stats.IndexedAt.Format(time.RFC3339)
+			}
+			return (output.JSONFormatter{}).WriteJSON(os.Stdout, output.StatusPayload{
+				DatabasePath:   dbPath,
+				TotalFiles:     stats.TotalFiles,
+				FilesSize:      stats.TotalSize,
+				FilesSizeHuman: indexer.FormatBytes(stats.TotalSize),
+				IndexSize:      indexSize,
+				IndexSizeHuman: indexer.FormatBytes(indexSize),
+				LastIndexed:    lastIndexed,
+				Extensions:     stats.ExtensionCount,
+				Features:       featureStatesToOutput(featureRegistry),
+			})
+		}
+
 		fmt.Printf("\033[1mSearch Index Status\033[0m\n")
 		fmt.Printf("  Database:     %s\n", dbPath)
 		fmt.Printf("  Total files:  %d\n", stats.TotalFiles)
@@ -380,18 +484,23 @@ var versionCmd = &cobra.Command{
 	Long:  "Display the version, build information, and other details about the search application.",
 	Run: func(cmd *cobra.Command, args []string) {
 		fmt.Printf("%s version %s\n", AppName, AppVersion)
+		fmt.Printf("Commit:      %s\n", GitCommit)
+		fmt.Printf("Built:       %s\n", BuildDate)
 		fmt.Printf("Description: %s\n", AppDesc)
-		fmt.Printf("Database: %s\n", defaultDBPath())
+		fmt.Printf("Config:      %s\n", configPath)
+		fmt.Printf("Database:    %s\n", dbPath)
 	},
 }
 
 func init() {
 	// Global flags
+	rootCmd.PersistentFlags().StringVar(&configPath, "config", config.DefaultPath(), "Config file path (TOML)")
 	rootCmd.PersistentFlags().StringVar(&dbPath, "db", defaultDBPath(), "Database file path")
 	rootCmd.PersistentFlags().StringVar(&featuresFlag, "features", "", "Comma-separated feature flag overrides (e.g., react_ui,-other; env: SEARCH_FEATURES)")
 
 	// Index command flags
 	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")
+	indexCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output result as JSON (suppresses progress output)")
 	indexCmd.Flags().StringArrayVar(&excludes, "exclude", nil, "Patterns to exclude (can be repeated)")
 	indexCmd.Flags().Int64Var(&maxFileSize, "max-size", 1<<20, "Max file size to index content (bytes)")
 
@@ -399,6 +508,10 @@ func init() {
 	queryCmd.Flags().IntVar(&limit, "limit", 20, "Maximum results to return")
 	queryCmd.Flags().StringVar(&extFilter, "ext", "", "Filter by file extension (e.g., .go)")
 	queryCmd.Flags().StringVar(&pathFilter, "path", "", "Filter by path prefix")
+	queryCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output results as JSON")
+
+	// Status command flags
+	statusCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output status as JSON")
 
 	// Add commands
 	rootCmd.AddCommand(indexCmd)

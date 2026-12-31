@@ -228,9 +228,63 @@ search serve --db ~/custom.db
 search api --db ~/custom.db
 ```
 
+### Configuration File (XDG)
+
+Defaults can be stored in `$XDG_CONFIG_HOME/search/config.toml` (or `~/.config/search/config.toml`), or overridden with `--config <path>`. Precedence is: `defaults < config file < env vars < CLI flags`.
+
+```toml
+db_path = "/home/user/.local/share/search/search.db"
+excludes = [".cache", "node_modules"]
+max_file_size = 1048576
+
+[server]
+host = "127.0.0.1"
+port = 7979
+
+[api]
+host = "127.0.0.1"
+port = 7997
+
+[features]
+react_ui = false
+api_auth_token = false
+allow_external_bind = false
+```
+
+Supported environment variables (override `config.toml`): `SEARCH_DB_PATH`, `SEARCH_EXCLUDES` (comma-separated), `SEARCH_MAX_FILE_SIZE`, `SEARCH_SERVE_HOST`, `SEARCH_SERVE_PORT`, `SEARCH_API_HOST`, `SEARCH_API_PORT`.
+
+### JSON Output
+
+`search query`, `search status`, and `search index` accept `--json` for machine-readable stdout (no ANSI escapes or progress bar noise):
+
+- `search query --json`: array of `{ path, name, extension, size, snippet, rank }`
+- `search status --json`: `{ databasePath, totalFiles, filesSize, filesSizeHuman, indexSize, indexSizeHuman, lastIndexed?, extensions?, features? }`
+- `search index --json`: `{ path, totalFiles, indexedFiles, skippedFiles, errors, filesSize, filesSizeHuman, indexSize, indexSizeHuman }`
+
+```bash
+search query "TODO" --json | jq '.[].path'
+search status --json
+search index ~/code --json
+```
+
+### Shell Completions
+
+Cobra provides built-in completion generators:
+
+```bash
+# Bash
+search completion bash | sudo tee /etc/bash_completion.d/search > /dev/null
+
+# Zsh
+search completion zsh > "${fpath[1]}/_search"
+
+# Fish
+search completion fish > ~/.config/fish/completions/search.fish
+```
+
 ### Feature Flags
 
-Global feature flags can be inspected in `search status` and overridden via environment variables or the persistent `--features` flag (precedence: `default < env < CLI`):
+Global feature flags can be inspected in `search status` and overridden via `config.toml`, environment variables, or the persistent `--features` flag (precedence: `default < config < env < CLI`):
 
 ```bash
 # Enable the React UI via feature flag

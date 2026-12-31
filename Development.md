@@ -46,14 +46,23 @@ search/
 │       └── types/       # Typed API contracts
 ├── internal/
 │   ├── api/
-│   │   └── api.go       # REST API handlers
+│   │   ├── api.go       # REST API handlers
+│   │   └── api_test.go
+│   ├── config/
+│   │   ├── config.go    # XDG TOML ConfigProvider
+│   │   └── config_test.go
 │   ├── db/
-│   │   └── db.go        # SQLite + FTS5 database operations
+│   │   ├── db.go        # SQLite + FTS5 database operations
+│   │   └── db_test.go
 │   ├── features/
 │   │   ├── features.go  # Feature-flag Registry & env/CSV parsing
 │   │   └── features_test.go
 │   ├── indexer/
-│   │   └── indexer.go   # File indexing orchestration
+│   │   ├── indexer.go   # File indexing orchestration
+│   │   └── indexer_test.go
+│   ├── output/
+│   │   ├── formatter.go # OutputFormatter interface (JSON / text)
+│   │   └── formatter_test.go
 │   ├── scanner/
 │   │   ├── scanner.go   # File system scanning & default excludes
 │   │   ├── gitignore.go # .gitignore matcher
@@ -250,9 +259,7 @@ See [AGENT.md](AGENT.md) for module boundary, interface, decoupling, feature-fla
 
 ## Version Management
 
-Update version in these locations:
+Version, commit SHA, and build date are injected at build time via `-ldflags` into `cmd.AppVersion`, `cmd.GitCommit`, and `cmd.BuildDate` (configured in `Makefile`, `scripts/build-deb.sh`, and `scripts/install.sh`). Packaging metadata files still carry release versions:
 
-- `cmd/root.go`: `AppVersion` constant
-- `Makefile`: `VERSION` variable
 - `packaging/rpm/search.spec`: `Version` field
 - `packaging/deb/DEBIAN/control`: `Version` field

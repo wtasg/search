@@ -21,7 +21,10 @@ fi
 # Build the binary first
 echo "==> Building binary..."
 cd "$PROJECT_DIR"
-CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -ldflags="-s -w" -o "$APP_NAME" .
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+BUILD_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+LDFLAGS="-s -w -X github.com/wtasg/search/cmd.AppVersion=$VERSION -X github.com/wtasg/search/cmd.GitCommit=$COMMIT -X github.com/wtasg/search/cmd.BuildDate=$BUILD_DATE"
+CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" CGO_LDFLAGS="-lm" go build -ldflags="$LDFLAGS" -o "$APP_NAME" .
 
 # Create DEB package structure
 DEB_DIR="$PROJECT_DIR/build/deb/${APP_NAME}_${VERSION}_${ARCH}"

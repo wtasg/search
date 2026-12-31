@@ -82,3 +82,34 @@ func TestFormatFeatureFlags(t *testing.T) {
 		t.Errorf("unexpected formatFeatureFlags output:\n%s", out)
 	}
 }
+
+func TestResolveFeaturesWithConfigPrecedence(t *testing.T) {
+	cfg := map[string]bool{features.FlagReactUI: true}
+	reg, err := resolveFeaturesWithConfig(cfg, func(string) string { return "" }, "")
+	if err != nil {
+		t.Fatalf("resolveFeaturesWithConfig: %v", err)
+	}
+	st, ok := reg.StateOf(features.FlagReactUI)
+	if !ok || !st.Enabled || st.Source != features.SourceConfig {
+		t.Fatalf("expected config-enabled react_ui, got %+v", st)
+	}
+
+	// Env overrides config
+	env := map[string]string{"SEARCH_FEATURE_REACT_UI": "false"}
+	reg, err = resolveFeaturesWithConfig(cfg, func(k string) string { return env[k] }, "")
+	if err != nil {
+		t.Fatalf("resolveFeaturesWithConfig env override: %v", err)
+	}
+	if reg.IsEnabled(features.FlagReactUI) {
+		t.Fatal("expected env to override config")
+	}
+
+	// CLI overrides env and config
+	reg, err = resolveFeaturesWithConfig(cfg, func(k string) string { return env[k] }, "react_ui=true")
+	if err != nil {
+		t.Fatalf("resolveFeaturesWithConfig cli override: %v", err)
+	}
+	if st, _ := reg.StateOf(features.FlagReactUI); !st.Enabled || st.Source != features.SourceCLI {
+		t.Fatalf("expected cli to override env and config, got %+v", st)
+	}
+}
