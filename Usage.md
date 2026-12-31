@@ -121,6 +121,9 @@ Top extensions:
   .go             523
   .js             312
   .md             189
+
+Feature flags:
+  react_ui        off  (default)
 ```
 
 - **Files size** is the total size of tracked source files on disk.
@@ -223,6 +226,20 @@ search index ~/project --db ~/custom.db
 search query "test" --db ~/custom.db
 search serve --db ~/custom.db
 search api --db ~/custom.db
+```
+
+### Feature Flags
+
+Global feature flags can be inspected in `search status` and overridden via environment variables or the persistent `--features` flag (precedence: `default < env < CLI`):
+
+```bash
+# Enable the React UI via feature flag
+search serve --features react_ui
+SEARCH_FEATURES=react_ui search serve
+SEARCH_FEATURE_REACT_UI=true search serve
+
+# Disable a flag
+search status --features -react_ui
 ```
 
 ### Default Exclusions

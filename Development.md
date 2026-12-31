@@ -22,8 +22,9 @@ The binary is statically linked and has no runtime dependencies.
 ```
 search/
 ├── cmd/
-│   ├── root.go          # CLI commands (index, query, status, version)
+│   ├── root.go          # CLI commands (index, query, status, version, --features)
 │   ├── root_test.go     # CLI helper unit tests
+│   ├── features_test.go # Feature flag CLI wiring tests
 │   ├── serve.go         # Web server command (--ui, --ui-dir)
 │   ├── api.go           # API server command
 │   ├── ui_vanilla.go    # Embedded vanilla web UI provider (default)
@@ -47,6 +48,9 @@ search/
 │   │   └── api.go       # REST API handlers
 │   ├── db/
 │   │   └── db.go        # SQLite + FTS5 database operations
+│   ├── features/
+│   │   ├── features.go  # Feature-flag Registry & env/CSV parsing
+│   │   └── features_test.go
 │   ├── indexer/
 │   │   └── indexer.go   # File indexing orchestration
 │   ├── scanner/
@@ -72,6 +76,7 @@ search/
 ├── Makefile             # Build targets
 ├── go.mod               # Go module definition
 ├── README.md            # Project overview
+├── AGENT.md             # Architecture & contributor standards
 ├── Usage.md             # User documentation
 ├── Development.md       # This file
 └── Architecture.md      # Technical design

@@ -93,6 +93,8 @@ search api --port 7997
 curl "http://localhost:7997/q?q=TODO&limit=10&ext=.go"
 ```
 
+- `search status` also prints active feature flags (override via `--features`, `SEARCH_FEATURES`, or `SEARCH_FEATURE_<NAME>`).
+
 ## Documentation
 
 - [Usage Guide](Usage.md) - Detailed usage instructions

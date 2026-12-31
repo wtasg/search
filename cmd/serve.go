@@ -56,13 +56,7 @@ var serveCmd = &cobra.Command{
 		if uiDir != "" {
 			provider = webui.NewDirProvider("custom", uiDir)
 		} else {
-			selected := uiMode
-			if selected == "" {
-				selected = os.Getenv("SEARCH_UI")
-			}
-			if selected == "" && featureRegistry.IsEnabled("react_ui") {
-				selected = "react"
-			}
+			selected := resolveUIMode(uiMode, os.Getenv("SEARCH_UI"), featureRegistry)
 			reg := webui.NewRegistry()
 			reg.Register(vanillaUIProvider{})
 			registerOptionalUIs(reg)

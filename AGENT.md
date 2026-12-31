@@ -12,7 +12,7 @@ All new features and refactors must follow four rules (tracked in umbrella issue
    - Do not duplicate handlers or domain logic across entry points.
 
 2. **Interface-Based Design**
-   - Define narrow Go interfaces at package boundaries (for example `webui.AssetProvider` or `web/src/api.SearchApiClient`).
+   - Define narrow interfaces at package boundaries (for example `webui.AssetProvider` in Go, or `SearchApiClient` in TypeScript under `web/src/api/client.ts`).
    - Inject dependencies through constructors so implementations can be mocked in tests or swapped without editing callers.
 
 3. **Decoupling**
@@ -22,7 +22,8 @@ All new features and refactors must follow four rules (tracked in umbrella issue
 
 4. **Feature Flags**
    - Gate new or experimental capabilities behind `internal/features.Registry`.
-   - Resolution precedence: `default < config map < env (SEARCH_FEATURE_<NAME> / SEARCH_FEATURES) < CLI (--features)`.
+   - Resolution precedence: `default < config map (when config file lands in #20) < env (SEARCH_FEATURE_<NAME> / SEARCH_FEATURES) < CLI (--features)`.
+   - `Flag.EnvVar` defaults to `SEARCH_FEATURE_<UPPER_NAME>` if omitted.
    - Keep defaults conservative so existing CLI and API behavior stays unchanged when flags are off.
    - Active flags and their sources are surfaced in `search status`.
 

@@ -258,6 +258,10 @@ graph TB
 |----------|--------|---------|----------|
 | `/q` | GET | `?q=&limit=&ext=&path=` | `Result[]` |
 
+### Feature Flags (`internal/features`)
+
+Feature flags are managed by a thread-safe `features.Registry` supporting defaults, config-map overrides (for future #20 config loading), environment variables (`SEARCH_FEATURE_<NAME>` auto-derived when `Flag.EnvVar` is omitted, plus `SEARCH_FEATURES`), and CLI overrides (`--features`). Active flags and their resolved sources are displayed in `search status`.
+
 ### Web Frontends (`internal/webui/`, `cmd/web/`, `web/`)
 
 Static assets are resolved through the `webui.AssetProvider` interface and `webui.Registry`, with `webui.SPAHandler` providing client-side fallback routing:

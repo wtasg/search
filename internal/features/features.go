@@ -57,12 +57,16 @@ func NewDefaultRegistry() *Registry {
 }
 
 // Register adds a flag definition initialized to its default value.
+// If Flag.EnvVar is empty, it defaults to SEARCH_FEATURE_<UPPER_NAME>.
 func (r *Registry) Register(flag Flag) {
 	key := normalize(flag.Name)
 	if key == "" {
 		return
 	}
 	flag.Name = key
+	if flag.EnvVar == "" {
+		flag.EnvVar = defaultEnvVar(key)
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -223,4 +227,9 @@ func ParseBool(s string) (bool, error) {
 
 func normalize(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
+}
+
+func defaultEnvVar(normalizedName string) string {
+	replacer := strings.NewReplacer("-", "_", ".", "_")
+	return "SEARCH_FEATURE_" + strings.ToUpper(replacer.Replace(normalizedName))
 }

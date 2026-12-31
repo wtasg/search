@@ -74,3 +74,21 @@ func TestRegistryRejectsUnknownAndInvalidValues(t *testing.T) {
 		t.Fatal("expected error for invalid bool")
 	}
 }
+
+func TestRegistryDerivesDefaultEnvVar(t *testing.T) {
+	reg := NewRegistry()
+	reg.Register(Flag{
+		Name:        "my-flag",
+		Description: "Derived env var test",
+		Default:     false,
+	})
+	env := map[string]string{
+		"SEARCH_FEATURE_MY_FLAG": "true",
+	}
+	if err := reg.ApplyEnv(func(k string) string { return env[k] }); err != nil {
+		t.Fatalf("ApplyEnv: %v", err)
+	}
+	if !reg.IsEnabled("my-flag") {
+		t.Fatal("expected my-flag enabled via derived SEARCH_FEATURE_MY_FLAG")
+	}
+}

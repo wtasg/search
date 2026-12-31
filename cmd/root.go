@@ -124,6 +124,52 @@ func defaultDBPath() string {
 	return filepath.Join(appDir, "search.db")
 }
 
+func resolveFeatures(getenv func(string) string, csvFlag string) (*features.Registry, error) {
+	reg := features.NewDefaultRegistry()
+	if err := reg.ApplyEnv(getenv); err != nil {
+		return nil, err
+	}
+	if csvFlag != "" {
+		if err := reg.ApplyCSV(csvFlag, "cli"); err != nil {
+			return nil, err
+		}
+	}
+	return reg, nil
+}
+
+func resolveUIMode(uiFlag, envUI string, reg *features.Registry) string {
+	if uiFlag != "" {
+		return uiFlag
+	}
+	if envUI != "" {
+		return envUI
+	}
+	if reg != nil && reg.IsEnabled("react_ui") {
+		return "react"
+	}
+	return ""
+}
+
+func formatFeatureFlags(reg *features.Registry) string {
+	if reg == nil {
+		return ""
+	}
+	flags := reg.Snapshot()
+	if len(flags) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\033[1mFeature flags:\033[0m\n")
+	for _, f := range flags {
+		state := "off"
+		if f.Enabled {
+			state = "on"
+		}
+		fmt.Fprintf(&b, "  %-15s %-4s (%s)\n", f.Name, state, f.Source)
+	}
+	return b.String()
+}
+
 // rootCmd is the base command
 var rootCmd = &cobra.Command{
 	Use:     "search",
@@ -137,15 +183,11 @@ Usage:
   search query <term>     Search indexed files
   search status           Show index statistics`, AppVersion),
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		featureRegistry = features.NewDefaultRegistry()
-		if err := featureRegistry.ApplyEnv(os.Getenv); err != nil {
+		reg, err := resolveFeatures(os.Getenv, featuresFlag)
+		if err != nil {
 			return err
 		}
-		if featuresFlag != "" {
-			if err := featureRegistry.ApplyCSV(featuresFlag, "cli"); err != nil {
-				return err
-			}
-		}
+		featureRegistry = reg
 		return nil
 	},
 }
@@ -338,16 +380,7 @@ var statusCmd = &cobra.Command{
 			}
 		}
 
-		if flags := featureRegistry.Snapshot(); len(flags) > 0 {
-			fmt.Printf("\n\033[1mFeature flags:\033[0m\n")
-			for _, f := range flags {
-				state := "off"
-				if f.Enabled {
-					state = "on"
-				}
-				fmt.Printf("  %-15s %-4s (%s)\n", f.Name, state, f.Source)
-			}
-		}
+		fmt.Print(formatFeatureFlags(featureRegistry))
 
 		return nil
 	},
