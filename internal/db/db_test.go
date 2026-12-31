@@ -117,4 +117,23 @@ func TestDBRestrictivePermissions(t *testing.T) {
 	if perm := fileInfo.Mode().Perm(); perm != 0600 {
 		t.Errorf("db file perm = %o, want 0600", perm)
 	}
+
+	// Verify restrictDBFilePermissions tightens sidecar WAL/SHM files too.
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.WriteFile(dbPath+suffix, []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := restrictDBFilePermissions(dbPath); err != nil {
+		t.Fatalf("restrictDBFilePermissions: %v", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		info, err := os.Stat(dbPath + suffix)
+		if err != nil {
+			t.Fatalf("Stat %s: %v", dbPath+suffix, err)
+		}
+		if perm := info.Mode().Perm(); perm != 0600 {
+			t.Errorf("%s perm = %o, want 0600", dbPath+suffix, perm)
+		}
+	}
 }

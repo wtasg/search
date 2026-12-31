@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/api"
-	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/security"
 	"github.com/wtasg/search/internal/webui"
@@ -69,13 +68,10 @@ var serveCmd = &cobra.Command{
   # Use custom database
   search serve --db ~/projects.db`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := checkEncryptedDBFlag(); err != nil {
-			return err
-		}
 		// Open database
-		database, err := db.New(dbPath)
+		database, err := openDB(dbPath)
 		if err != nil {
-			return fmt.Errorf("failed to open database: %w", err)
+			return err
 		}
 		defer database.Close()
 

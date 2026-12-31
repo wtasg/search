@@ -109,6 +109,7 @@ var (
 	silent           bool
 	includeSensitive bool
 	allowSensitive   []string
+	showSensitive    bool
 	jsonOutput       bool
 	limit            int
 	extFilter        string
@@ -243,6 +244,17 @@ func checkEncryptedDBFlag() error {
 		return db.ErrEncryptionUnavailable
 	}
 	return nil
+}
+
+func openDB(path string) (*db.DB, error) {
+	if err := checkEncryptedDBFlag(); err != nil {
+		return nil, err
+	}
+	database, err := db.New(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open database: %w", err)
+	}
+	return database, nil
 }
 
 // indexCmd indexes files in a directory
@@ -381,13 +393,9 @@ var queryCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		query := strings.Join(args, " ")
 
-		if err := checkEncryptedDBFlag(); err != nil {
-			return err
-		}
-		// Open database
-		database, err := db.New(dbPath)
+		database, err := openDB(dbPath)
 		if err != nil {
-			return fmt.Errorf("failed to open database: %w", err)
+			return err
 		}
 		defer database.Close()
 
@@ -446,13 +454,23 @@ var statusCmd = &cobra.Command{
   # Show status with custom database
   search status --db /path/to/custom.db`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := checkEncryptedDBFlag(); err != nil {
-			return err
+		if showSensitive {
+			patterns := privacy.NewDefaultFilter().Patterns()
+			if jsonOutput {
+				return (output.JSONFormatter{}).WriteJSON(os.Stdout, map[string][]string{
+					"sensitivePatterns": patterns,
+				})
+			}
+			fmt.Printf("\033[1mActive sensitive-file deny patterns (%d):\033[0m\n", len(patterns))
+			for _, p := range patterns {
+				fmt.Printf("  %s\n", p)
+			}
+			return nil
 		}
-		// Open database
-		database, err := db.New(dbPath)
+
+		database, err := openDB(dbPath)
 		if err != nil {
-			return fmt.Errorf("failed to open database: %w", err)
+			return err
 		}
 		defer database.Close()
 
@@ -539,6 +557,7 @@ func init() {
 
 	// Status command flags
 	statusCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output status as JSON")
+	statusCmd.Flags().BoolVar(&showSensitive, "show-sensitive", false, "Print active sensitive-file deny patterns")
 
 	// Add commands
 	rootCmd.AddCommand(indexCmd)

@@ -303,6 +303,7 @@ search serve --host 0.0.0.0 --features allow_external_bind
 search index ~/code --allow-sensitive .env.example
 search index ~/code --include-sensitive         # disable entire sensitive-file deny list
 search index ~/code --features secret_redaction # redact common key/token formats in content
+search status --show-sensitive                  # inspect active sensitive-file deny patterns
 ```
 
 ### Default Exclusions
