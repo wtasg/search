@@ -193,3 +193,50 @@ func BenchmarkIndexParallel(b *testing.B) {
 		database.Close()
 	}
 }
+
+func TestCleanupMissingHandlesLikeWildcardChars(t *testing.T) {
+	base := t.TempDir()
+	rootA := filepath.Join(base, "my_app")
+	rootB := filepath.Join(base, "myXapp")
+	for _, r := range []string{rootA, rootB} {
+		if err := os.MkdirAll(r, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fA := filepath.Join(rootA, "a.txt")
+	fB := filepath.Join(rootB, "b.txt")
+	if err := os.WriteFile(fA, []byte("from underscore"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fB, []byte("from X"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := db.New(filepath.Join(t.TempDir(), "wildcard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	idx := New(database, scanner.DefaultScanOptions())
+	if _, err := idx.Index(rootA, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.Index(rootB, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(fB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cleaning rootA ("my_app") MUST NOT match or delete deleted file under rootB ("myXapp").
+	removed, err := idx.CleanupMissing(rootA)
+	if err != nil {
+		t.Fatalf("CleanupMissing(rootA): %v", err)
+	}
+	if removed != 0 {
+		t.Fatalf("expected 0 removed under rootA, got %d", removed)
+	}
+}

@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -390,13 +391,14 @@ func (db *DB) BatchUpsertWithFTS(items []BatchItem) (int, error) {
 		if err := upsertStmt.QueryRow(
 			f.Path, f.Name, f.Extension, f.Size, f.ModifiedAt, now, f.ContentHash,
 		).Scan(&id); err != nil {
-			return written, err
+			// Transaction will roll back via defer, so 0 rows were committed.
+			return 0, err
 		}
 		if _, err := delFTSStmt.Exec(id); err != nil {
-			return written, err
+			return 0, err
 		}
 		if _, err := insFTSStmt.Exec(id, f.Path, f.Name, item.Content); err != nil {
-			return written, err
+			return 0, err
 		}
 		written++
 	}
@@ -408,9 +410,10 @@ func (db *DB) BatchUpsertWithFTS(items []BatchItem) (int, error) {
 }
 
 // ListPathsUnderRoot returns all indexed file paths strictly inside root.
+// Uses substr equality rather than LIKE so '_', '%', and '\' in paths are matched literally.
 func (db *DB) ListPathsUnderRoot(root string) ([]string, error) {
-	prefix := strings.TrimRight(root, "/") + "/"
-	rows, err := db.conn.Query(`SELECT path FROM files WHERE path LIKE ?`, prefix+"%")
+	prefix := strings.TrimRight(root, string(filepath.Separator)) + string(filepath.Separator)
+	rows, err := db.conn.Query(`SELECT path FROM files WHERE substr(path, 1, length(?)) = ?`, prefix, prefix)
 	if err != nil {
 		return nil, err
 	}

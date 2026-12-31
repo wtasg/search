@@ -340,6 +340,7 @@ var indexCmd = &cobra.Command{
 					IndexedFiles:   result.IndexedFiles,
 					SkippedFiles:   result.SkippedFiles,
 					Errors:         result.Errors,
+					ErrorCounts:    result.ErrorCounts,
 					FilesSize:      result.TotalBytes,
 					FilesSizeHuman: indexer.FormatBytes(result.TotalBytes),
 					IndexSize:      indexSize,
@@ -383,6 +384,9 @@ var indexCmd = &cobra.Command{
 			fmt.Printf("  Index size:    %s\n", indexer.FormatBytes(getFileSize(dbPath)))
 			if result.Errors > 0 {
 				fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
+				for kind, count := range result.ErrorCounts {
+					fmt.Printf("    %-12s %d\n", kind+":", count)
+				}
 			}
 		}
 

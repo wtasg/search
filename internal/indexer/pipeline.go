@@ -5,11 +5,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
-	"sync/atomic"
 
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/privacy"
 	"github.com/wtasg/search/internal/scanner"
+)
+
+// Categorized error kind keys recorded in IndexResult.ErrorCounts.
+const (
+	ErrKindDBLookup = "db_lookup"
+	ErrKindHash     = "hash"
+	ErrKindRead     = "read"
+	ErrKindDBWrite  = "db_write"
 )
 
 // Hasher computes a content fingerprint for change detection.
@@ -27,7 +34,7 @@ type BatchWriter interface {
 	WriteBatch(items []db.BatchItem) (int, error)
 }
 
-// ProgressReporter receives indexing progress updates.
+// ProgressReporter receives serialized, monotonic indexing progress updates.
 type ProgressReporter interface {
 	Report(current, total int64, currentFile string)
 }
@@ -112,6 +119,8 @@ func (c *PipelineConfig) normalize(database *db.DB) {
 }
 
 type processedFile struct {
+	path    string
+	size    int64
 	item    *db.BatchItem
 	skipped bool
 	errKind string
@@ -120,6 +129,8 @@ type processedFile struct {
 
 // IndexParallel performs single-pass scanning, bounded parallel hashing and
 // content extraction, and single-writer batched SQLite transactions.
+// Progress reports are emitted from the single writer loop so they are
+// serialized and strictly monotonic.
 func (idx *Indexer) IndexParallel(root string, cfg PipelineConfig, progress ProgressCallback) (*IndexResult, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -130,6 +141,7 @@ func (idx *Indexer) IndexParallel(root string, cfg PipelineConfig, progress Prog
 	if cfg.Progress == nil && progress != nil {
 		cfg.Progress = callbackReporter{fn: progress}
 	}
+	redactSecrets := cfg.RedactSecrets || idx.redactSecrets
 
 	result := &IndexResult{
 		ErrorCounts: make(map[string]int64),
@@ -138,7 +150,6 @@ func (idx *Indexer) IndexParallel(root string, cfg PipelineConfig, progress Prog
 	files, scanErrs := scanner.Scan(absRoot, idx.opts)
 	results := make(chan processedFile, cfg.Workers*4)
 
-	var currentCount int64
 	var wg sync.WaitGroup
 
 	// Bounded worker pool for DB lookup, optional mtime+size fast-path, hashing, and reading.
@@ -147,49 +158,46 @@ func (idx *Indexer) IndexParallel(root string, cfg PipelineConfig, progress Prog
 		go func() {
 			defer wg.Done()
 			for file := range files {
-				n := atomic.AddInt64(&currentCount, 1)
-				atomic.AddInt64(&result.TotalFiles, 1)
-				atomic.AddInt64(&result.TotalBytes, file.Size)
-
-				if cfg.Progress != nil {
-					cfg.Progress.Report(n, 0, file.Path)
-				}
-
 				existing, err := idx.db.GetFileByPath(file.Path)
 				if err != nil {
-					results <- processedFile{errKind: "db_lookup", err: err}
+					results <- processedFile{path: file.Path, size: file.Size, errKind: ErrKindDBLookup, err: err}
 					continue
 				}
 
 				// Fast-path: skip SHA-256 hashing when size and mtime match.
 				if cfg.UseMtimeFast && !cfg.ForceHash && existing != nil &&
 					existing.Size == file.Size && existing.ModifiedAt.Equal(file.ModifiedAt) {
-					results <- processedFile{skipped: true}
+					results <- processedFile{path: file.Path, size: file.Size, skipped: true}
 					continue
 				}
 
 				hash, err := cfg.Hasher.Hash(file.Path)
 				if err != nil {
-					results <- processedFile{errKind: "hash", err: err}
+					results <- processedFile{path: file.Path, size: file.Size, errKind: ErrKindHash, err: err}
 					continue
 				}
 
 				if existing != nil && existing.ContentHash == hash {
-					results <- processedFile{skipped: true}
+					results <- processedFile{path: file.Path, size: file.Size, skipped: true}
 					continue
 				}
 
 				var content string
 				if scanner.IsTextFile(file.Path) && file.Size > 0 && file.Size <= idx.maxFileSize {
-					if c, err := cfg.ContentReader.Read(file.Path, idx.maxFileSize); err == nil {
-						if cfg.RedactSecrets && c != "" {
-							c = privacy.RedactSecrets(c)
-						}
-						content = c
+					c, err := cfg.ContentReader.Read(file.Path, idx.maxFileSize)
+					if err != nil {
+						results <- processedFile{path: file.Path, size: file.Size, errKind: ErrKindRead, err: err}
+						continue
 					}
+					if redactSecrets && c != "" {
+						c = privacy.RedactSecrets(c)
+					}
+					content = c
 				}
 
 				results <- processedFile{
+					path: file.Path,
+					size: file.Size,
 					item: &db.BatchItem{
 						Record: &db.FileRecord{
 							Path:        file.Path,
@@ -211,7 +219,7 @@ func (idx *Indexer) IndexParallel(root string, cfg PipelineConfig, progress Prog
 		close(results)
 	}()
 
-	// Single writer loop batches transactions to avoid SQLite write-lock contention.
+	// Single writer loop batches transactions and emits serialized progress reports.
 	batch := make([]db.BatchItem, 0, cfg.BatchSize)
 	flush := func() {
 		if len(batch) == 0 {
@@ -219,14 +227,24 @@ func (idx *Indexer) IndexParallel(root string, cfg PipelineConfig, progress Prog
 		}
 		written, err := cfg.BatchWriter.WriteBatch(batch)
 		if err != nil {
-			result.Errors += int64(len(batch) - written)
-			result.ErrorCounts["db_write"] += int64(len(batch) - written)
+			failed := int64(len(batch))
+			result.Errors += failed
+			result.ErrorCounts[ErrKindDBWrite] += failed
+			batch = batch[:0]
+			return
 		}
 		result.IndexedFiles += int64(written)
 		batch = batch[:0]
 	}
 
 	for res := range results {
+		result.TotalFiles++
+		result.TotalBytes += res.size
+
+		if cfg.Progress != nil {
+			cfg.Progress.Report(result.TotalFiles, 0, res.path)
+		}
+
 		if res.err != nil {
 			result.Errors++
 			result.ErrorCounts[res.errKind]++
