@@ -6,9 +6,10 @@
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Go | >= 1.21 | Compiler |
+| Go | >= 1.26 | Compiler |
 | GCC | Any recent | CGO compilation (Required for SQLite/FTS5) |
 | Make | Any | Build automation |
+| Node.js / npm | >= 22 (optional) | Building the optional React + Vite + `@wtasnorg/ui` web client |
 
 > **Note**: Full-Text Search (FTS5) is a core dependency. You must build with `CGO_ENABLED=1` and appropriate SQLite flags.
 
@@ -22,23 +23,42 @@ The binary is statically linked and has no runtime dependencies.
 search/
 ├── cmd/
 │   ├── root.go          # CLI commands (index, query, status, version)
-│   ├── serve.go         # Web server command
+│   ├── root_test.go     # CLI helper unit tests
+│   ├── serve.go         # Web server command (--ui, --ui-dir)
 │   ├── api.go           # API server command
-│   └── web/             # Embedded web assets
+│   ├── ui_vanilla.go    # Embedded vanilla web UI provider (default)
+│   ├── ui_react.go      # Embedded React UI provider (-tags react_ui)
+│   ├── ui_react_stub.go # Stub when built without react_ui tag
+│   └── web/             # Embedded vanilla web assets
 │       ├── index.html
 │       ├── style.css
 │       └── app.js
+├── web/                 # Optional React + Vite + @wtasnorg/ui client
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── src/
+│       ├── api/         # SearchApiClient interface + HTTP client
+│       ├── components/  # Header, Sidebar, ResultCard, ResultsList, FilePreviewModal
+│       ├── hooks/       # useSearch, useIndexStatus, useKeyboardNav
+│       ├── lib/         # formatBytes, formatTimestamp, parseSnippetSegments
+│       └── types/       # Typed API contracts
 ├── internal/
 │   ├── api/
 │   │   └── api.go       # REST API handlers
 │   ├── db/
-│   │   └── db.go        # SQLite database operations
+│   │   └── db.go        # SQLite + FTS5 database operations
 │   ├── indexer/
 │   │   └── indexer.go   # File indexing orchestration
 │   ├── scanner/
-│   │   └── scanner.go   # File system scanning
-│   └── search/
-│       └── search.go    # Search engine
+│   │   ├── scanner.go   # File system scanning & default excludes
+│   │   ├── gitignore.go # .gitignore matcher
+│   │   └── scanner_test.go
+│   ├── search/
+│   │   ├── search.go    # Search engine & FTS5 query sanitizer
+│   │   └── search_test.go
+│   └── webui/
+│       ├── provider.go  # AssetProvider interface, Registry, SPAHandler
+│       └── provider_test.go
 ├── packaging/
 │   ├── deb/             # Debian package config
 │   ├── rpm/             # RPM spec file
@@ -95,6 +115,7 @@ go build -ldflags="-s -w" -o search .
 | `github.com/spf13/cobra` | CLI framework |
 | `github.com/mattn/go-sqlite3` | SQLite driver with CGO |
 | `github.com/schollz/progressbar/v3` | Progress bar |
+| `github.com/rivo/uniseg` | Display-cell width for progress bar truncation/padding |
 
 Install dependencies:
 
@@ -106,7 +127,9 @@ go mod download
 
 | Target | Description |
 |--------|-------------|
-| `make build` | Build the binary |
+| `make build` | Build the binary (vanilla UI) |
+| `make web-build` | Type-check and build the optional React client (`web/dist`) |
+| `make build-react` | Build React client and Go binary with `-tags react_ui` |
 | `make clean` | Remove build artifacts |
 | `make install` | Install to PREFIX (default: /usr/local) |
 | `make uninstall` | Remove installation |
@@ -145,11 +168,27 @@ go mod download
 
 ## Web Interface Development
 
-### Frontend Stack
+### Frontend Stacks
 
-- **HTML5** - Semantic structure
-- **CSS3** - Modern dark theme with CSS variables
-- **Vanilla JS** - No frameworks, ES6+ features
+1. **Vanilla UI (`cmd/web/`, default):** HTML5, CSS3 variables, ES6+ JavaScript — zero build step.
+2. **React UI (`web/`, optional via `--ui react`):** React 19, Vite, TypeScript, Tailwind CSS v4, `@wtasnorg/ui` (installed from npm), Lucide icons.
+
+### Local Dev for React UI
+
+```bash
+# Terminal 1: start Go API backend
+./build/search serve
+
+# Terminal 2: start Vite dev server (proxies /api and /q to :7979)
+cd web && npm install && npm run dev
+```
+
+Or serve a production build directly without rebuilding Go:
+
+```bash
+make web-build
+./build/search serve --ui-dir ./web/dist
+```
 
 ### Web API Endpoints (serve command)
 
@@ -167,14 +206,13 @@ go mod download
 |----------|--------|-------------|
 | `/q` | GET | Simple search query |
 
-### Asset Embedding
+### Asset Embedding & Providers
 
-Web assets are embedded using Go's `embed` package:
+Web assets are abstracted behind `internal/webui.AssetProvider` and served via `webui.SPAHandler`:
 
-```go
-//go:embed all:web
-var webAssets embed.FS
-```
+- `cmd/ui_vanilla.go` embeds `cmd/web` as the default `"vanilla"` provider.
+- `cmd/ui_react.go` (`//go:build react_ui`) embeds `cmd/react_dist` (copied from `web/dist` by `make build-react`) as the optional `"react"` provider.
+- `--ui-dir` wraps any local directory in `webui.NewDirProvider`.
 
 ## Testing
 

@@ -4,10 +4,10 @@ A fast file search indexer using SQLite FTS5 for full-text search capabilities.
 
 ## Features
 
-- 🔍 **Full-text search** with SQLite FTS5
-- 🚀 **Incremental indexing** - only changed files are re-indexed
-- 🌐 **Web interface** - modern dark theme GUI
-- 🔌 **REST API** - lightweight `/q` endpoint for integrations
+- 🔍 **Full-text search** with SQLite FTS5 (safe quoting, exact-word `AND` matching, phrase queries)
+- 🚀 **Incremental indexing** - only changed files are re-indexed, with default cache/dev excludes and `.gitignore` support
+- 🌐 **Web interface** - default vanilla UI plus optional **React + Vite + `@wtasnorg/ui`** client (`--ui react`)
+- 🔌 **REST API** - `/api/*` endpoints and lightweight `/q` endpoint for integrations
 - 📦 **Multiple package formats** - DEB, RPM, Flatpak
 - 🔧 **Single binary** - no runtime dependencies
 
@@ -36,7 +36,7 @@ search api --port 7997
 
 ### Manual Build
 
-Build from source requires **Go 1.21+** and **GCC**.
+Build from source requires **Go 1.26+** and **GCC** (plus **Node.js 22+** only for building the optional React client).
 
 ```bash
 git clone https://github.com/wtasg/search
@@ -45,6 +45,10 @@ cd search
 # Recommended: Use Makefile to ensure FTS5 support
 make build
 make install PREFIX=/usr/local
+
+# Optional: Build with embedded React + Vite + @wtasnorg/ui client
+make build-react
+./build/search serve --ui react
 
 # Manual build with FTS5 enabled
 CGO_ENABLED=1 CGO_CFLAGS="-DSQLITE_ENABLE_FTS5" go build -o search .

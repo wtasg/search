@@ -64,6 +64,9 @@ Thumbs.db
 
 # Build output
 /build/
+/web/node_modules/
+/web/dist/
+/cmd/react_dist/
 
 # Database files
 *.db

@@ -44,7 +44,7 @@ flatpak run com.wtasg.Search
 
 ### Manual Build
 
-Build from source requires **Go 1.21+** and **GCC** (for CGO).
+Build from source requires **Go 1.26+** and **GCC** (for CGO), and optionally **Node.js 22+** for the React client.
 
 ```bash
 # Recommended: Use Makefile to ensure FTS5 support
@@ -113,7 +113,8 @@ Example output:
 Search Index Status
   Database:     /home/user/.local/share/search/search.db
   Total files:  1523
-  Total size:   45.2 MB
+  Files size:   45.2 MB
+  Index size:   3.8 MB
   Last indexed: 2024-12-21 15:30:00
 
 Top extensions:
@@ -122,13 +123,21 @@ Top extensions:
   .md             189
 ```
 
+- **Files size** is the total size of tracked source files on disk.
+- **Index size** is the actual size of the SQLite database file on disk.
+
 ### Web Interface
 
 Start the web GUI for visual searching:
 
 ```bash
-# Start on default port 7979
+# Start on default port 7979 (vanilla UI)
 search serve
+
+# Use optional React + Vite + @wtasnorg/ui client (requires `make build-react` or `--ui-dir`)
+search serve --ui react
+SEARCH_UI=react search serve
+search serve --ui-dir ./web/dist
 
 # Custom port
 search serve --port 3000
@@ -142,11 +151,12 @@ search serve --db ~/projects.db
 
 **Web Interface Features:**
 
-- **Real-time search** with result highlighting
-- **Filters** for extension, path, and result limit
-- **File preview** - click any result to view contents
-- **Index trigger** - re-index directories from the UI
-- **Status dashboard** - view file counts and top extensions
+- **Real-time search** with safe result highlighting (and keyboard navigation in React UI: `Cmd/Ctrl+K`, `↑`/`↓`, `Enter`)
+- **Filters** for extension, path, field scope (name/content/path/case), and result limit
+- **File preview** - click any result to view contents (with line numbers, match highlighting, and copy path in React UI)
+- **Theme toggle** - light and dark modes in the React UI (defaults to OS preference)
+- **Index trigger** - re-index directories from the UI with live progress
+- **Status dashboard** - view file counts, files size, index size, and top extensions
 - **Persistent indexing** - continues even if browser is closed
 
 ### API Server
@@ -217,14 +227,15 @@ search api --db ~/custom.db
 
 ### Default Exclusions
 
-The following patterns are excluded by default:
+`scanner.Scan` respects local `.gitignore` files (including nested `.gitignore` scopes, negation `!`, directory-only `/`, anchoring, and `**` segment globs) and excludes these patterns by default:
 
-- `.git`, `.svn`, `.hg` (version control)
-- `node_modules`, `vendor` (dependencies)
-- `__pycache__`, `.venv`, `venv` (Python)
-- `.idea`, `.vscode` (IDEs)
-- `dist`, `build` (build outputs)
-- `*.db`, `*.sqlite`, `*.sqlite3` (databases)
+- **Version control:** `.git`, `.svn`, `.hg`
+- **Dependencies & package caches:** `node_modules`, `bower_components`, `vendor`, `.npm`, `.yarn`, `.pnpm-store`, `.bun`, `.pip`, `.cargo`, `.rustup`, `.gradle`, `.m2`
+- **Python environments & caches:** `__pycache__`, `.venv`, `venv`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`
+- **Tool & general caches:** `.cache`, `.parcel-cache`, `.turbo`, `.eslintcache`, `.terraform`
+- **Build outputs:** `dist`, `build`, `out`, `target`, `coverage`, `.next`, `.nuxt`, `.svelte-kit`, `.angular`
+- **Editors & OS metadata:** `.idea`, `.vscode`, `.DS_Store`
+- **Databases:** `*.db`, `*.sqlite`, `*.sqlite3`
 
 ### Indexed File Types
 
@@ -240,7 +251,7 @@ Text content is indexed for these file types:
 
 1. **Re-index for updates**: Run `search index` again to update changed files (unchanged files are skipped)
 
-2. **Use quotes for phrases**: `search query "exact phrase"`
+2. **Exact-word & phrase search**: Multi-word queries require all terms (`AND`) and avoid automatic prefix wildcards so words aren't broken up. Punctuated terms like `console.log` and reserved words (`AND`, `OR`, `NOT`, `NEAR`) are safely quoted. Use quotes for explicit phrases: `search query "exact phrase"`.
 
 3. **Filter for precision**: Combine `--ext` and `--path` for targeted searches
 

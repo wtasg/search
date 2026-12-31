@@ -10,7 +10,7 @@ CGO_LDFLAGS := -lm
 GOFLAGS := -ldflags="-s -w"
 CGO_ENABLED := 1
 
-.PHONY: all build clean install uninstall package-rpm package-deb package-flatpak
+.PHONY: all build build-react web-build clean install uninstall package-rpm package-deb package-flatpak
 
 all: build
 
@@ -19,9 +19,19 @@ build:
 	@mkdir -p $(BUILD_DIR)
 	CGO_ENABLED=$(CGO_ENABLED) CGO_CFLAGS="$(CGO_CFLAGS)" CGO_LDFLAGS="$(CGO_LDFLAGS)" go build $(GOFLAGS) -o $(BUILD_DIR)/$(APP_NAME) .
 
+web-build:
+	@echo "Building React web client..."
+	cd web && ( [ -d node_modules ] || npm ci ) && npm run build
+
+build-react: web-build
+	@echo "Building $(APP_NAME) v$(VERSION) with embedded React UI..."
+	@rm -rf cmd/react_dist && cp -r web/dist cmd/react_dist
+	@mkdir -p $(BUILD_DIR)
+	CGO_ENABLED=$(CGO_ENABLED) CGO_CFLAGS="$(CGO_CFLAGS)" CGO_LDFLAGS="$(CGO_LDFLAGS)" go build -tags react_ui $(GOFLAGS) -o $(BUILD_DIR)/$(APP_NAME) .
+
 clean:
 	@echo "Cleaning build artifacts..."
-	@rm -rf $(BUILD_DIR)
+	@rm -rf $(BUILD_DIR) cmd/react_dist web/dist
 	@rm -f $(APP_NAME)
 
 install: build

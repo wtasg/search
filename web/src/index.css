@@ -1,0 +1,30 @@
+@import "@wtasnorg/ui/styles.css";
+@source "../node_modules/@wtasnorg/ui/dist/**/*.{js,cjs}";
+
+/* Minimal layout & accessibility polish honoring user motion preferences */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Search match highlight inside safe React snippet/preview spans */
+.search-highlight {
+  border-radius: 0.2rem;
+  padding: 0.05rem 0.2rem;
+  font-weight: 600;
+  background-color: color-mix(in srgb, var(--ui-color-warning-500, #eab308) 28%, transparent);
+  color: inherit;
+}
