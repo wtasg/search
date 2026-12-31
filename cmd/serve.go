@@ -76,7 +76,7 @@ var serveCmd = &cobra.Command{
 		defer database.Close()
 
 		// Create API server
-		server := api.NewServer(database, dbPath)
+		server := api.NewServer(database, dbPath, api.WithQuerySyntax(featureRegistry.IsEnabled(features.FlagQuerySyntax)))
 
 		// Resolve web UI asset provider (feature-flagged: vanilla default, optional react)
 		var provider webui.AssetProvider

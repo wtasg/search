@@ -425,9 +425,10 @@ var queryCmd = &cobra.Command{
 
 		// Execute search
 		opts := search.Options{
-			Limit:      limit,
-			Extension:  extFilter,
-			PathPrefix: pathFilter,
+			Limit:          limit,
+			Extension:      extFilter,
+			PathPrefix:     pathFilter,
+			UseQuerySyntax: featureRegistry.IsEnabled(features.FlagQuerySyntax),
 		}
 
 		results, err := engine.Query(query, opts)
