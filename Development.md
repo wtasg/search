@@ -67,6 +67,8 @@ search/
 │   └── webui/
 │       ├── provider.go  # AssetProvider interface, Registry, SPAHandler
 │       └── provider_test.go
+├── .github/workflows/
+│   └── ci.yml           # Go format/test/race/vet/build + web test/build CI
 ├── packaging/
 │   ├── deb/             # Debian package config
 │   ├── rpm/             # RPM spec file

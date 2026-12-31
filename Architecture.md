@@ -256,7 +256,9 @@ graph TB
 
 | Endpoint | Method | Request | Response |
 |----------|--------|---------|----------|
-| `/q` | GET | `?q=&limit=&ext=&path=` | `Result[]` |
+| `/q` | GET | `?q=&limit=&ext=&path=` | `SearchResult[]` (includes `extension` and legacy `ext` alias) |
+
+Both `search serve` (`RegisterAPIRoutes`) and `search api` (`RegisterQuickRoutes`) share the single handler implementation in `internal/api`.
 
 ### Feature Flags (`internal/features`)
 
