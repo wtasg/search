@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -55,6 +56,8 @@ type StatusResponse struct {
 	TotalFiles     int64            `json:"totalFiles"`
 	TotalSize      int64            `json:"totalSize"`
 	TotalSizeHuman string           `json:"totalSizeHuman"`
+	IndexSize      int64            `json:"indexSize"`
+	IndexSizeHuman string           `json:"indexSizeHuman"`
 	IndexedAt      string           `json:"indexedAt"`
 	Extensions     map[string]int64 `json:"extensions"`
 	DatabasePath   string           `json:"databasePath"`
@@ -117,6 +120,10 @@ func (s *Server) HandleSearch(w http.ResponseWriter, r *http.Request) {
 
 	results, err := engine.Query(query, opts)
 	if err != nil {
+		if errors.Is(err, search.ErrInvalidQuery) {
+			http.Error(w, "Invalid search query", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -168,8 +175,14 @@ func (s *Server) HandleQuickSearch(w http.ResponseWriter, r *http.Request) {
 	ext := r.URL.Query().Get("ext")
 	pathPrefix := r.URL.Query().Get("path")
 
+	sanitized := search.SanitizeQuery(query)
+	if sanitized == "" {
+		http.Error(w, "Invalid search query", http.StatusBadRequest)
+		return
+	}
+
 	// Use the original Search method (not SearchAdvanced)
-	results, err := s.db.Search(query, limit, ext, pathPrefix)
+	results, err := s.db.Search(sanitized, limit, ext, pathPrefix)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
 		return
@@ -214,10 +227,17 @@ func (s *Server) HandleStatus(w http.ResponseWriter, r *http.Request) {
 		indexedAt = stats.IndexedAt.Format(time.RFC3339)
 	}
 
+	var indexSize int64
+	if info, err := os.Stat(s.dbPath); err == nil {
+		indexSize = info.Size()
+	}
+
 	response := StatusResponse{
 		TotalFiles:     stats.TotalFiles,
 		TotalSize:      stats.TotalSize,
 		TotalSizeHuman: indexer.FormatBytes(stats.TotalSize),
+		IndexSize:      indexSize,
+		IndexSizeHuman: indexer.FormatBytes(indexSize),
 		IndexedAt:      indexedAt,
 		Extensions:     stats.ExtensionCount,
 		DatabasePath:   s.dbPath,

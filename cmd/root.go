@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
@@ -19,7 +20,40 @@ const (
 	AppName    = "search"
 	AppVersion = "1.0.0"
 	AppDesc    = "A fast file search indexer using SQLite FTS5"
+
+	// Fixed width for the left description part of the indexing progress line
+	progressDescWidth = 60
 )
+
+func formatProgressDescription(currentFile string, width int) string {
+	const prefix = "Indexing: "
+	maxNameLen := width - len([]rune(prefix))
+	if maxNameLen < 4 {
+		maxNameLen = 4
+	}
+	name := ""
+	if currentFile != "" {
+		name = filepath.Base(currentFile)
+	}
+	runes := []rune(name)
+	if len(runes) > maxNameLen {
+		name = string(runes[:maxNameLen-3]) + "..."
+	}
+	desc := prefix + name
+	descRunes := []rune(desc)
+	if len(descRunes) < width {
+		desc += strings.Repeat(" ", width-len(descRunes))
+	}
+	return desc
+}
+
+func getFileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
 
 var (
 	dbPath      string
@@ -117,13 +151,13 @@ var indexCmd = &cobra.Command{
 				return err
 			}
 		} else {
-			// Create progress bar
+			// Create progress bar with fixed-width description and bar
 			bar := progressbar.NewOptions64(
 				-1,
-				progressbar.OptionSetDescription("Indexing"),
+				progressbar.OptionSetDescription(formatProgressDescription("", progressDescWidth)),
 				progressbar.OptionShowCount(),
 				progressbar.OptionSetWidth(40),
-				progressbar.OptionThrottle(100),
+				progressbar.OptionThrottle(100*time.Millisecond),
 				progressbar.OptionClearOnFinish(),
 			)
 
@@ -131,13 +165,8 @@ var indexCmd = &cobra.Command{
 			var err error
 			result, err = idx.Index(path, func(current, total int64, currentFile string) {
 				bar.ChangeMax64(total)
+				bar.Describe(formatProgressDescription(currentFile, progressDescWidth))
 				bar.Set64(current)
-				// Show current file (truncated)
-				name := filepath.Base(currentFile)
-				if len(name) > 30 {
-					name = name[:27] + "..."
-				}
-				bar.Describe(fmt.Sprintf("Indexing: %s", name))
 			})
 
 			bar.Finish()
@@ -152,7 +181,8 @@ var indexCmd = &cobra.Command{
 			fmt.Printf("  Total files:   %d\n", result.TotalFiles)
 			fmt.Printf("  Indexed:       %d\n", result.IndexedFiles)
 			fmt.Printf("  Skipped:       %d (unchanged)\n", result.SkippedFiles)
-			fmt.Printf("  Total size:    %s\n", indexer.FormatBytes(result.TotalBytes))
+			fmt.Printf("  Files size:    %s\n", indexer.FormatBytes(result.TotalBytes))
+			fmt.Printf("  Index size:    %s\n", indexer.FormatBytes(getFileSize(dbPath)))
 			if result.Errors > 0 {
 				fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
 			}
@@ -244,7 +274,8 @@ var statusCmd = &cobra.Command{
 		fmt.Printf("\033[1mSearch Index Status\033[0m\n")
 		fmt.Printf("  Database:     %s\n", dbPath)
 		fmt.Printf("  Total files:  %d\n", stats.TotalFiles)
-		fmt.Printf("  Total size:   %s\n", indexer.FormatBytes(stats.TotalSize))
+		fmt.Printf("  Files size:   %s\n", indexer.FormatBytes(stats.TotalSize))
+		fmt.Printf("  Index size:   %s\n", indexer.FormatBytes(getFileSize(dbPath)))
 		if !stats.IndexedAt.IsZero() {
 			fmt.Printf("  Last indexed: %s\n", stats.IndexedAt.Format("2006-01-02 15:04:05"))
 		}
