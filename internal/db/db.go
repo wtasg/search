@@ -96,7 +96,6 @@ func (db *DB) InitSchema() error {
 	return err
 }
 
-
 // UpsertFile inserts or updates a file record
 func (db *DB) UpsertFile(f *FileRecord) (int64, error) {
 	query := `

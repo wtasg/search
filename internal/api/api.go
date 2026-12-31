@@ -21,11 +21,11 @@ import (
 
 // Server holds the API server state
 type Server struct {
-	db       *db.DB
-	dbPath   string
-	mu       sync.RWMutex
-	indexing bool
-	indexPath string
+	db            *db.DB
+	dbPath        string
+	mu            sync.RWMutex
+	indexing      bool
+	indexPath     string
 	indexProgress struct {
 		Current     int64  `json:"current"`
 		Total       int64  `json:"total"`
