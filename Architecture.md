@@ -347,11 +347,12 @@ BIN --> FLAT : build-flatpak.sh
 
 ## Security Considerations
 
-1. **File Access**: API only reads files, no write operations
-2. **Path Validation**: Absolute paths required, existence checked
-3. **Size Limits**: File preview limited to 1MB
-4. **Local Only**: Server binds to localhost by default
-5. **No Authentication**: Designed for local use
+1. **Read-Only File Preview**: API only reads files, no write operations.
+2. **Path Containment (`internal/security`)**: `/api/file` authorizes paths via `PathAuthorizer` (`IndexPathAuthorizer`), resolving symlinks with `filepath.EvalSymlinks` and requiring index membership (`403`/`404` otherwise).
+3. **Preview Safety**: File previews are capped at 1 MB, reject binary content (`IsBinaryContent`), and send `X-Content-Type-Options: nosniff`.
+4. **Loopback Default**: `search serve` and `search api` bind to `127.0.0.1` by default (`--host`). Binding outside loopback requires feature flag `allow_external_bind`.
+5. **Host/Origin Protection**: `HostOriginMiddleware` blocks DNS rebinding (invalid `Host`) and cross-origin CSRF (including mismatched ports on `Origin`).
+6. **Optional Bearer Auth**: Feature flag `api_auth_token` enables constant-time `BearerAuthMiddleware` using `SEARCH_API_TOKEN` or a generated token printed on startup.
 
 ## Performance Optimizations
 

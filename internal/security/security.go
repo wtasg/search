@@ -1,6 +1,7 @@
 package security
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -12,13 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // Sentinel errors returned by security checks.
 var (
 	ErrPathNotAllowed       = errors.New("path is not allowed")
 	ErrExternalBindDisabled = errors.New("external bind is disabled")
-	ErrUnauthorized         = errors.New("unauthorized")
 )
 
 // PathAuthorizer validates whether a requested file path may be read/previewed
@@ -76,6 +77,31 @@ func (a *IndexPathAuthorizer) Authorize(rawPath string) (string, error) {
 	return resolved, nil
 }
 
+// IsBinaryContent reports whether data appears to be binary rather than UTF-8 text.
+// It inspects at most the first 512 bytes and trims any truncated trailing UTF-8
+// rune bytes before validating so valid multi-byte text is not misclassified.
+func IsBinaryContent(data []byte) bool {
+	sample := data
+	truncated := len(sample) > 512
+	if truncated {
+		sample = sample[:512]
+		for len(sample) > 0 && !utf8.RuneStart(sample[len(sample)-1]) {
+			sample = sample[:len(sample)-1]
+		}
+		// If the final byte starts a multi-byte rune that may be cut off, trim it too.
+		if len(sample) > 0 && sample[len(sample)-1] >= utf8.RuneSelf {
+			r, size := utf8.DecodeLastRune(sample)
+			if r == utf8.RuneError && size == 1 {
+				sample = sample[:len(sample)-1]
+			}
+		}
+	}
+	if bytes.IndexByte(sample, 0) >= 0 {
+		return true
+	}
+	return len(sample) > 0 && !utf8.Valid(sample)
+}
+
 // IsLoopbackHost reports whether host refers exclusively to the local loopback interface.
 func IsLoopbackHost(host string) bool {
 	h := strings.TrimSpace(strings.ToLower(host))
@@ -131,8 +157,9 @@ func SecurityHeadersMiddleware() Middleware {
 	}
 }
 
-// HostOriginMiddleware validates Host and Origin headers against loopback and
-// any explicitly allowed hosts to mitigate DNS rebinding and cross-origin CSRF.
+// HostOriginMiddleware validates Host against loopback and explicitly allowed
+// hosts (DNS rebinding protection) and requires any Origin header to match
+// r.Host including port (same-origin CSRF protection).
 func HostOriginMiddleware(allowedHosts []string) Middleware {
 	allowed := make(map[string]bool, len(allowedHosts))
 	for _, h := range allowedHosts {
@@ -154,13 +181,13 @@ func HostOriginMiddleware(allowedHosts []string) Middleware {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Host != "" && !isAllowedHost(r.Host) {
+			if r.Host == "" || !isAllowedHost(r.Host) {
 				http.Error(w, "Invalid Host header", http.StatusForbidden)
 				return
 			}
 			if origin := r.Header.Get("Origin"); origin != "" {
 				u, err := url.Parse(origin)
-				if err != nil || u.Host == "" || !isAllowedHost(u.Host) {
+				if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
 					http.Error(w, "Cross-origin request forbidden", http.StatusForbidden)
 					return
 				}

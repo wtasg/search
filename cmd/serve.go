@@ -100,26 +100,16 @@ var serveCmd = &cobra.Command{
 			return fmt.Errorf("failed to load web assets: %w", err)
 		}
 
-		if err := security.ValidateBindHost(serveHost, featureRegistry.IsEnabled(features.FlagAllowExternalBind)); err != nil {
+		secCfg, err := prepareServerSecurity(serveHost, featureRegistry)
+		if err != nil {
 			return err
-		}
-
-		var apiToken string
-		if featureRegistry.IsEnabled(features.FlagAPIAuthToken) {
-			apiToken = os.Getenv("SEARCH_API_TOKEN")
-			if apiToken == "" {
-				apiToken, err = security.GenerateToken()
-				if err != nil {
-					return fmt.Errorf("failed to generate API token: %w", err)
-				}
-			}
 		}
 
 		// Setup routes
 		mux := http.NewServeMux()
 
 		// API routes
-		apiAuth := security.BearerAuthMiddleware(apiToken)
+		apiAuth := security.BearerAuthMiddleware(secCfg.apiToken)
 		mux.Handle("/api/search", apiAuth(http.HandlerFunc(server.HandleSearch)))
 		mux.Handle("/q", apiAuth(http.HandlerFunc(server.HandleQuickSearch)))
 		mux.Handle("/api/status", apiAuth(http.HandlerFunc(server.HandleStatus)))
@@ -147,9 +137,7 @@ var serveCmd = &cobra.Command{
 		fmt.Printf("  URL:      %s\n", url)
 		fmt.Printf("  UI:       %s\n", provider.Name())
 		fmt.Printf("  Database: %s\n", dbPath)
-		if apiToken != "" {
-			fmt.Printf("  Auth:     Bearer token enabled (SEARCH_API_TOKEN or generated token)\n")
-		}
+		printAuthBanner(secCfg)
 		fmt.Println()
 		fmt.Println("Press Ctrl+C to stop")
 

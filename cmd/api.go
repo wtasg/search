@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/db"
-	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/search"
 	"github.com/wtasg/search/internal/security"
 )
@@ -114,26 +112,16 @@ var apiCmd = &cobra.Command{
 			json.NewEncoder(w).Encode(jsonResults)
 		})
 
-		if err := security.ValidateBindHost(apiHost, featureRegistry.IsEnabled(features.FlagAllowExternalBind)); err != nil {
+		secCfg, err := prepareServerSecurity(apiHost, featureRegistry)
+		if err != nil {
 			return err
-		}
-
-		var apiToken string
-		if featureRegistry.IsEnabled(features.FlagAPIAuthToken) {
-			apiToken = os.Getenv("SEARCH_API_TOKEN")
-			if apiToken == "" {
-				apiToken, err = security.GenerateToken()
-				if err != nil {
-					return fmt.Errorf("failed to generate API token: %w", err)
-				}
-			}
 		}
 
 		handler := security.Chain(
 			mux,
 			security.SecurityHeadersMiddleware(),
 			security.HostOriginMiddleware([]string{apiHost}),
-			security.BearerAuthMiddleware(apiToken),
+			security.BearerAuthMiddleware(secCfg.apiToken),
 		)
 
 		addr := net.JoinHostPort(apiHost, strconv.Itoa(apiPort))
@@ -141,9 +129,7 @@ var apiCmd = &cobra.Command{
 		fmt.Printf("\033[1;32m✓ Search API server starting\033[0m\n")
 		fmt.Printf("  Endpoint: http://%s/q?q=<query>\n", addr)
 		fmt.Printf("  Database: %s\n", dbPath)
-		if apiToken != "" {
-			fmt.Printf("  Auth:     Bearer token enabled (SEARCH_API_TOKEN or generated token)\n")
-		}
+		printAuthBanner(secCfg)
 		fmt.Println()
 		fmt.Println("Press Ctrl+C to stop")
 

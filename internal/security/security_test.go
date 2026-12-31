@@ -98,8 +98,10 @@ func TestHostOriginMiddleware(t *testing.T) {
 		{"loopback host no origin", "127.0.0.1:7979", "", http.StatusOK},
 		{"localhost host matching origin", "localhost:7979", "http://localhost:7979", http.StatusOK},
 		{"allowed custom host", "search.local:7979", "http://search.local:7979", http.StatusOK},
+		{"empty host rejected", "", "", http.StatusForbidden},
 		{"invalid host (dns rebinding)", "evil.example.com:7979", "", http.StatusForbidden},
 		{"cross-origin csrf", "127.0.0.1:7979", "https://evil.example.com", http.StatusForbidden},
+		{"same host different port csrf", "localhost:7979", "http://localhost:3000", http.StatusForbidden},
 	}
 
 	for _, tt := range tests {
@@ -115,6 +117,35 @@ func TestHostOriginMiddleware(t *testing.T) {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
 		})
+	}
+}
+
+func TestIsBinaryContent(t *testing.T) {
+	if IsBinaryContent([]byte("plain utf-8 text")) {
+		t.Fatal("expected plain text not binary")
+	}
+	if !IsBinaryContent([]byte{0x00, 0x01, 0x02}) {
+		t.Fatal("expected NUL bytes detected as binary")
+	}
+	// Construct text where a 3-byte UTF-8 rune ("文") straddles byte 512.
+	data := append([]byte(string(make([]byte, 511))), []byte("文 trailing text")...)
+	for i := 0; i < 511; i++ {
+		data[i] = 'a'
+	}
+	if IsBinaryContent(data) {
+		t.Fatal("expected valid UTF-8 text straddling byte 512 not misclassified as binary")
+	}
+}
+
+func TestBearerAuthEmptyTokenNoop(t *testing.T) {
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	h := BearerAuthMiddleware("")(okHandler)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty token status = %d, want 200", rec.Code)
 	}
 }
 

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/indexer"
@@ -49,18 +47,31 @@ func (l dbFileLookup) Exists(path string) (bool, error) {
 	return rec != nil, nil
 }
 
-// NewServer creates a new API server
-func NewServer(database *db.DB, dbPath string) *Server {
-	return &Server{
-		db:         database,
-		dbPath:     dbPath,
-		authorizer: security.NewIndexPathAuthorizer(dbFileLookup{db: database}),
+// ServerOption configures optional dependencies on Server.
+type ServerOption func(*Server)
+
+// WithPathAuthorizer injects a custom PathAuthorizer for /api/file.
+func WithPathAuthorizer(authorizer security.PathAuthorizer) ServerOption {
+	return func(s *Server) {
+		s.authorizer = authorizer
 	}
 }
 
-// SetPathAuthorizer overrides the PathAuthorizer used by HandleFile.
-func (s *Server) SetPathAuthorizer(authorizer security.PathAuthorizer) {
-	s.authorizer = authorizer
+// NewServer creates a new API server.
+func NewServer(database *db.DB, dbPath string, opts ...ServerOption) *Server {
+	s := &Server{
+		db:     database,
+		dbPath: dbPath,
+	}
+	if database != nil {
+		s.authorizer = security.NewIndexPathAuthorizer(dbFileLookup{db: database})
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 // SearchResult for JSON response
@@ -335,7 +346,7 @@ func (s *Server) HandleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if isBinaryContent(content) {
+	if security.IsBinaryContent(content) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("[Binary file preview not supported]"))
 		return
@@ -343,17 +354,6 @@ func (s *Server) HandleFile(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Write(content)
-}
-
-func isBinaryContent(data []byte) bool {
-	sample := data
-	if len(sample) > 512 {
-		sample = sample[:512]
-	}
-	if bytes.IndexByte(sample, 0) >= 0 {
-		return true
-	}
-	return len(sample) > 0 && !utf8.Valid(sample)
 }
 
 // HandleIndex handles index trigger requests

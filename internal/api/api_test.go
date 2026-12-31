@@ -31,6 +31,7 @@ func TestHandleFileAuthorizationAndBinaryRejection(t *testing.T) {
 	dir := t.TempDir()
 	textFile := filepath.Join(dir, "note.txt")
 	binFile := filepath.Join(dir, "data.bin")
+	bigFile := filepath.Join(dir, "big.txt")
 	unindexed := filepath.Join(dir, "private.txt")
 
 	if err := os.WriteFile(textFile, []byte("hello world"), 0644); err != nil {
@@ -39,18 +40,22 @@ func TestHandleFileAuthorizationAndBinaryRejection(t *testing.T) {
 	if err := os.WriteFile(binFile, []byte{0x00, 0x01, 0x02, 0x03}, 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(bigFile, make([]byte, (1<<20)+1), 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(unindexed, []byte("secret"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
 	resolvedText, _ := filepath.EvalSymlinks(textFile)
 	resolvedBin, _ := filepath.EvalSymlinks(binFile)
+	resolvedBig, _ := filepath.EvalSymlinks(bigFile)
 
-	srv := &Server{}
-	srv.SetPathAuthorizer(stubAuthorizer{allow: map[string]bool{
+	srv := NewServer(nil, "", WithPathAuthorizer(stubAuthorizer{allow: map[string]bool{
 		resolvedText: true,
 		resolvedBin:  true,
-	}})
+		resolvedBig:  true,
+	}}))
 
 	// Allowed text file -> 200 + nosniff
 	rec := httptest.NewRecorder()
@@ -84,5 +89,12 @@ func TestHandleFileAuthorizationAndBinaryRejection(t *testing.T) {
 	srv.HandleFile(rec, httptest.NewRequest(http.MethodGet, "/api/file?path="+url.QueryEscape(binFile), nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Binary file") {
 		t.Fatalf("binary preview = %d %q", rec.Code, rec.Body.String())
+	}
+
+	// Oversized file -> 200 placeholder message
+	rec = httptest.NewRecorder()
+	srv.HandleFile(rec, httptest.NewRequest(http.MethodGet, "/api/file?path="+url.QueryEscape(bigFile), nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "too large") {
+		t.Fatalf("oversized preview = %d %q", rec.Code, rec.Body.String())
 	}
 }
