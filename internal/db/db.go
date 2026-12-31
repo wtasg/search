@@ -220,8 +220,9 @@ func (db *DB) SearchAdvanced(query string, limit int, extFilter, pathFilter stri
 		ftsColumns = []string{"path", "name", "content"}
 	}
 
-	// Build FTS5 column query: {col1 col2}: query
-	ftsQuery := fmt.Sprintf("{%s}: %s", strings.Join(ftsColumns, " "), query)
+	// Build FTS5 column query: {col1 col2}: (query)
+	// Parentheses ensure the column filter applies to the entire expression, not just the first term.
+	ftsQuery := fmt.Sprintf("{%s}: (%s)", strings.Join(ftsColumns, " "), query)
 
 	sqlQuery := `
 		SELECT 

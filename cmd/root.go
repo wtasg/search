@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/rivo/uniseg"
 	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/db"
@@ -19,7 +21,75 @@ const (
 	AppName    = "search"
 	AppVersion = "1.0.0"
 	AppDesc    = "A fast file search indexer using SQLite FTS5"
+
+	// Fixed width for the left description part of the indexing progress line
+	progressDescWidth = 60
 )
+
+func truncateToDisplayWidth(s string, maxWidth int) string {
+	if maxWidth <= 0 || uniseg.StringWidth(s) <= maxWidth {
+		return s
+	}
+	const ellipsis = "..."
+	ellipsisWidth := uniseg.StringWidth(ellipsis)
+	if maxWidth <= ellipsisWidth {
+		var b strings.Builder
+		w := 0
+		gr := uniseg.NewGraphemes(s)
+		for gr.Next() {
+			cw := gr.Width()
+			if w+cw > maxWidth {
+				break
+			}
+			b.WriteString(gr.Str())
+			w += cw
+		}
+		return b.String()
+	}
+
+	target := maxWidth - ellipsisWidth
+	var b strings.Builder
+	w := 0
+	gr := uniseg.NewGraphemes(s)
+	for gr.Next() {
+		cw := gr.Width()
+		if w+cw > target {
+			break
+		}
+		b.WriteString(gr.Str())
+		w += cw
+	}
+	b.WriteString(ellipsis)
+	return b.String()
+}
+
+func formatProgressDescription(currentFile string, width int) string {
+	const prefix = "Indexing: "
+	prefixWidth := uniseg.StringWidth(prefix)
+	maxNameWidth := width - prefixWidth
+	if maxNameWidth < 4 {
+		maxNameWidth = 4
+	}
+	name := ""
+	if currentFile != "" {
+		name = filepath.Base(currentFile)
+	}
+	name = truncateToDisplayWidth(name, maxNameWidth)
+	desc := prefix + name
+	descWidth := uniseg.StringWidth(desc)
+	if descWidth < width {
+		desc += strings.Repeat(" ", width-descWidth)
+	}
+	return desc
+}
+
+func getFileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
 
 var (
 	dbPath      string
@@ -117,13 +187,13 @@ var indexCmd = &cobra.Command{
 				return err
 			}
 		} else {
-			// Create progress bar
+			// Create progress bar with fixed-width description and bar
 			bar := progressbar.NewOptions64(
 				-1,
-				progressbar.OptionSetDescription("Indexing"),
+				progressbar.OptionSetDescription(formatProgressDescription("", progressDescWidth)),
 				progressbar.OptionShowCount(),
 				progressbar.OptionSetWidth(40),
-				progressbar.OptionThrottle(100),
+				progressbar.OptionThrottle(100*time.Millisecond),
 				progressbar.OptionClearOnFinish(),
 			)
 
@@ -131,13 +201,8 @@ var indexCmd = &cobra.Command{
 			var err error
 			result, err = idx.Index(path, func(current, total int64, currentFile string) {
 				bar.ChangeMax64(total)
+				bar.Describe(formatProgressDescription(currentFile, progressDescWidth))
 				bar.Set64(current)
-				// Show current file (truncated)
-				name := filepath.Base(currentFile)
-				if len(name) > 30 {
-					name = name[:27] + "..."
-				}
-				bar.Describe(fmt.Sprintf("Indexing: %s", name))
 			})
 
 			bar.Finish()
@@ -152,7 +217,8 @@ var indexCmd = &cobra.Command{
 			fmt.Printf("  Total files:   %d\n", result.TotalFiles)
 			fmt.Printf("  Indexed:       %d\n", result.IndexedFiles)
 			fmt.Printf("  Skipped:       %d (unchanged)\n", result.SkippedFiles)
-			fmt.Printf("  Total size:    %s\n", indexer.FormatBytes(result.TotalBytes))
+			fmt.Printf("  Files size:    %s\n", indexer.FormatBytes(result.TotalBytes))
+			fmt.Printf("  Index size:    %s\n", indexer.FormatBytes(getFileSize(dbPath)))
 			if result.Errors > 0 {
 				fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
 			}
@@ -244,7 +310,8 @@ var statusCmd = &cobra.Command{
 		fmt.Printf("\033[1mSearch Index Status\033[0m\n")
 		fmt.Printf("  Database:     %s\n", dbPath)
 		fmt.Printf("  Total files:  %d\n", stats.TotalFiles)
-		fmt.Printf("  Total size:   %s\n", indexer.FormatBytes(stats.TotalSize))
+		fmt.Printf("  Files size:   %s\n", indexer.FormatBytes(stats.TotalSize))
+		fmt.Printf("  Index size:   %s\n", indexer.FormatBytes(getFileSize(dbPath)))
 		if !stats.IndexedAt.IsZero() {
 			fmt.Printf("  Last indexed: %s\n", stats.IndexedAt.Format("2006-01-02 15:04:05"))
 		}

@@ -1,11 +1,16 @@
 package search
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/wtasg/search/internal/db"
 )
+
+// ErrInvalidQuery is returned when a search query has no valid searchable terms.
+var ErrInvalidQuery = errors.New("invalid search query")
 
 // Options configures search behavior
 type Options struct {
@@ -58,9 +63,9 @@ func (e *Engine) Query(query string, opts Options) ([]Result, error) {
 	}
 
 	// Sanitize query for FTS5
-	sanitized := sanitizeQuery(query)
+	sanitized := SanitizeQuery(query)
 	if sanitized == "" {
-		return nil, fmt.Errorf("invalid search query")
+		return nil, ErrInvalidQuery
 	}
 
 	results, err := e.db.SearchAdvanced(sanitized, opts.Limit, opts.Extension, opts.PathPrefix,
@@ -81,40 +86,69 @@ func (e *Engine) Query(query string, opts Options) ([]Result, error) {
 	return output, nil
 }
 
-// sanitizeQuery prepares a query string for FTS5
-func sanitizeQuery(query string) string {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return ""
-	}
-
-	// FTS5 special characters that need escaping
-	specialChars := []string{"\"", "'", "(", ")", ":", "^", "-", "+"}
-	
-	// Replace special characters with spaces
-	for _, char := range specialChars {
-		query = strings.ReplaceAll(query, char, " ")
-	}
-	
-	// Clean up whitespace
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return ""
-	}
-
-	// Split into words and add prefix matching wildcard
-	words := strings.Fields(query)
-	var terms []string
-	for _, word := range words {
-		if word == "" {
-			continue
+// hasSearchableChar reports whether s contains at least one letter or digit.
+func hasSearchableChar(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
 		}
-		// Add wildcard for prefix matching
-		terms = append(terms, word+"*")
+	}
+	return false
+}
+
+// quoteFTS5Term safely wraps a term in double quotes for FTS5.
+// Internal double quotes are escaped by doubling them per FTS5 syntax.
+func quoteFTS5Term(term string) string {
+	escaped := strings.ReplaceAll(term, `"`, `""`)
+	return `"` + escaped + `"`
+}
+
+// SanitizeQuery prepares a user query string safely for SQLite FTS5.
+// It quotes each term so punctuation (like '.', ':', '-', '(', ')') and
+// FTS5 keywords (AND, OR, NOT, NEAR) never cause syntax errors, preserves
+// explicit double-quoted phrases, avoids automatic prefix wildcards that break
+// words, and joins multiple terms with AND.
+func SanitizeQuery(query string) string {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return ""
 	}
 
-	// Use OR to match any of the terms
-	return strings.Join(terms, " OR ")
+	var terms []string
+	var cur strings.Builder
+	inQuote := false
+
+	flush := func() {
+		tok := strings.TrimSpace(cur.String())
+		cur.Reset()
+		if tok != "" && hasSearchableChar(tok) {
+			terms = append(terms, quoteFTS5Term(tok))
+		}
+	}
+
+	for _, r := range query {
+		switch {
+		case r == '"':
+			if inQuote {
+				flush()
+				inQuote = false
+			} else {
+				flush()
+				inQuote = true
+			}
+		case !inQuote && unicode.IsSpace(r):
+			flush()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+
+	if len(terms) == 0 {
+		return ""
+	}
+
+	return strings.Join(terms, " AND ")
 }
 
 
