@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/api"
+	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/security"
 )
 
@@ -41,7 +42,7 @@ var apiCmd = &cobra.Command{
 			return err
 		}
 
-		server := api.NewServer(database, dbPath)
+		server := api.NewServer(database, dbPath, api.WithQuerySyntax(featureRegistry.IsEnabled(features.FlagQuerySyntax)))
 		mux := http.NewServeMux()
 		server.RegisterQuickRoutes(mux, security.BearerAuthMiddleware(secCfg.apiToken))
 

@@ -22,13 +22,14 @@ import (
 
 // Server holds the API server state
 type Server struct {
-	db            *db.DB
-	dbPath        string
-	authorizer    security.PathAuthorizer
-	mu            sync.RWMutex
-	indexing      bool
-	indexPath     string
-	indexProgress struct {
+	db             *db.DB
+	dbPath         string
+	authorizer     security.PathAuthorizer
+	useQuerySyntax bool
+	mu             sync.RWMutex
+	indexing       bool
+	indexPath      string
+	indexProgress  struct {
 		Current     int64  `json:"current"`
 		Total       int64  `json:"total"`
 		CurrentFile string `json:"currentFile"`
@@ -54,6 +55,13 @@ type ServerOption func(*Server)
 func WithPathAuthorizer(authorizer security.PathAuthorizer) ServerOption {
 	return func(s *Server) {
 		s.authorizer = authorizer
+	}
+}
+
+// WithQuerySyntax enables or disables inline query operator parsing (query_syntax flag).
+func WithQuerySyntax(enabled bool) ServerOption {
+	return func(s *Server) {
+		s.useQuerySyntax = enabled
 	}
 }
 
@@ -171,12 +179,13 @@ func (s *Server) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		SearchFilename: searchFilename,
 		SearchContent:  searchContent,
 		SearchPath:     searchPath,
+		UseQuerySyntax: s.useQuerySyntax,
 	}
 
 	results, err := engine.Query(query, opts)
 	if err != nil {
 		if errors.Is(err, search.ErrInvalidQuery) {
-			http.Error(w, "Invalid search query", http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
@@ -226,12 +235,13 @@ func (s *Server) HandleQuickSearch(w http.ResponseWriter, r *http.Request) {
 		SearchFilename: true,
 		SearchContent:  true,
 		SearchPath:     true,
+		UseQuerySyntax: s.useQuerySyntax,
 	}
 
 	results, err := engine.Query(query, opts)
 	if err != nil {
 		if errors.Is(err, search.ErrInvalidQuery) {
-			http.Error(w, "Invalid search query", http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)

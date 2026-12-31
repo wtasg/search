@@ -306,6 +306,8 @@ search index ~/code --features secret_redaction # redact common key/token format
 # Parallel single-pass indexer with mtime+size fast-path (optional feature flags)
 search index ~/code --features parallel_indexer,mtime_fast_path
 search index ~/code --features parallel_indexer --force-hash
+# Inline query syntax (optional feature flag query_syntax)
+search query 'ext:go,.ts path:internal/ size:>1KB modified:<7d hello -deprecated' --features query_syntax
 search status --show-sensitive                  # inspect active sensitive-file deny patterns
 ```
 

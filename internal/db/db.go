@@ -282,6 +282,123 @@ func (db *DB) SearchAdvanced(query string, limit int, extFilter, pathFilter stri
 	return results, rows.Err()
 }
 
+// SearchFilter holds parameterized SQL filters applied alongside an FTS5 query.
+type SearchFilter struct {
+	Extensions     []string
+	PathFilters    []string
+	MinSize        *int64
+	MaxSize        *int64
+	ModifiedAfter  *time.Time
+	ModifiedBefore *time.Time
+}
+
+// SearchFiltered performs a full-text search (or metadata-only filter query if
+// query is empty) with strictly parameterized SQL filter predicates.
+func (db *DB) SearchFiltered(query string, limit int, filter SearchFilter,
+	searchFilename, searchContent, searchPath bool) ([]SearchResult, error) {
+
+	if limit <= 0 {
+		limit = 20
+	}
+
+	var args []interface{}
+	var sqlQuery string
+
+	if query != "" {
+		var ftsColumns []string
+		if searchPath {
+			ftsColumns = append(ftsColumns, "path")
+		}
+		if searchFilename {
+			ftsColumns = append(ftsColumns, "name")
+		}
+		if searchContent {
+			ftsColumns = append(ftsColumns, "content")
+		}
+		if len(ftsColumns) == 0 {
+			ftsColumns = []string{"path", "name", "content"}
+		}
+		ftsQuery := fmt.Sprintf("{%s}: (%s)", strings.Join(ftsColumns, " "), query)
+		sqlQuery = `
+			SELECT
+				f.path,
+				f.name,
+				f.extension,
+				f.size,
+				snippet(files_fts, 2, '>>>', '<<<', '...', 32) as snippet,
+				bm25(files_fts) as rank
+			FROM files_fts
+			JOIN files f ON f.id = files_fts.rowid
+			WHERE files_fts MATCH ?
+		`
+		args = append(args, ftsQuery)
+	} else {
+		sqlQuery = `
+			SELECT
+				f.path,
+				f.name,
+				f.extension,
+				f.size,
+				'' as snippet,
+				0 as rank
+			FROM files f
+			WHERE 1=1
+		`
+	}
+
+	if len(filter.Extensions) > 0 {
+		placeholders := make([]string, len(filter.Extensions))
+		for i, ext := range filter.Extensions {
+			placeholders[i] = "?"
+			args = append(args, ext)
+		}
+		sqlQuery += " AND f.extension IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	for _, pf := range filter.PathFilters {
+		sqlQuery += " AND instr(f.path, ?) > 0"
+		args = append(args, pf)
+	}
+	if filter.MinSize != nil {
+		sqlQuery += " AND f.size >= ?"
+		args = append(args, *filter.MinSize)
+	}
+	if filter.MaxSize != nil {
+		sqlQuery += " AND f.size <= ?"
+		args = append(args, *filter.MaxSize)
+	}
+	if filter.ModifiedAfter != nil {
+		sqlQuery += " AND f.modified_at >= ?"
+		args = append(args, *filter.ModifiedAfter)
+	}
+	if filter.ModifiedBefore != nil {
+		sqlQuery += " AND f.modified_at <= ?"
+		args = append(args, *filter.ModifiedBefore)
+	}
+
+	if query != "" {
+		sqlQuery += " ORDER BY rank LIMIT ?"
+	} else {
+		sqlQuery += " ORDER BY f.modified_at DESC LIMIT ?"
+	}
+	args = append(args, limit)
+
+	rows, err := db.conn.Query(sqlQuery, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var results []SearchResult
+	for rows.Next() {
+		var r SearchResult
+		if err := rows.Scan(&r.Path, &r.Name, &r.Extension, &r.Size, &r.Snippet, &r.Rank); err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+	return results, rows.Err()
+}
+
 // GetStats returns index statistics
 func (db *DB) GetStats() (*Stats, error) {
 	stats := &Stats{

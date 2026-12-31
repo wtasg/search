@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/queryparser"
 )
 
 // ErrInvalidQuery is returned when a search query has no valid searchable terms.
@@ -21,6 +22,7 @@ type Options struct {
 	SearchFilename bool
 	SearchContent  bool
 	SearchPath     bool
+	UseQuerySyntax bool
 }
 
 // DefaultOptions returns sensible search defaults
@@ -62,6 +64,40 @@ func (e *Engine) Query(query string, opts Options) ([]Result, error) {
 		opts.SearchPath = true
 	}
 
+	if opts.UseQuerySyntax {
+		pq, err := queryparser.NewRichParser().Parse(query)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidQuery, err)
+		}
+		filter := db.SearchFilter{
+			Extensions:     pq.Extensions,
+			PathFilters:    pq.PathFilters,
+			MinSize:        pq.MinSize,
+			MaxSize:        pq.MaxSize,
+			ModifiedAfter:  pq.ModifiedAfter,
+			ModifiedBefore: pq.ModifiedBefore,
+		}
+		if opts.Extension != "" {
+			filter.Extensions = append(filter.Extensions, opts.Extension)
+		}
+		if opts.PathPrefix != "" {
+			filter.PathFilters = append(filter.PathFilters, opts.PathPrefix)
+		}
+		results, err := e.db.SearchFiltered(pq.FTSQuery, opts.Limit, filter,
+			opts.SearchFilename, opts.SearchContent, opts.SearchPath)
+		if err != nil {
+			return nil, err
+		}
+		output := make([]Result, len(results))
+		for i, r := range results {
+			output[i] = Result{
+				SearchResult:     r,
+				FormattedSnippet: formatSnippet(r.Snippet),
+			}
+		}
+		return output, nil
+	}
+
 	// Sanitize query for FTS5
 	sanitized := SanitizeQuery(query)
 	if sanitized == "" {
@@ -86,23 +122,6 @@ func (e *Engine) Query(query string, opts Options) ([]Result, error) {
 	return output, nil
 }
 
-// hasSearchableChar reports whether s contains at least one letter or digit.
-func hasSearchableChar(s string) bool {
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return true
-		}
-	}
-	return false
-}
-
-// quoteFTS5Term safely wraps a term in double quotes for FTS5.
-// Internal double quotes are escaped by doubling them per FTS5 syntax.
-func quoteFTS5Term(term string) string {
-	escaped := strings.ReplaceAll(term, `"`, `""`)
-	return `"` + escaped + `"`
-}
-
 // SanitizeQuery prepares a user query string safely for SQLite FTS5.
 // It quotes each term so punctuation (like '.', ':', '-', '(', ')') and
 // FTS5 keywords (AND, OR, NOT, NEAR) never cause syntax errors, preserves
@@ -121,8 +140,8 @@ func SanitizeQuery(query string) string {
 	flush := func() {
 		tok := strings.TrimSpace(cur.String())
 		cur.Reset()
-		if tok != "" && hasSearchableChar(tok) {
-			terms = append(terms, quoteFTS5Term(tok))
+		if tok != "" && queryparser.HasSearchableChar(tok) {
+			terms = append(terms, queryparser.QuoteFTS5Term(tok))
 		}
 	}
 

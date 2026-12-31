@@ -180,3 +180,58 @@ func TestEngineQueryBehavior(t *testing.T) {
 		}
 	})
 }
+
+func TestEngineQuerySyntaxIntegration(t *testing.T) {
+	tmpDir := t.TempDir()
+	database, err := db.New(filepath.Join(tmpDir, "syntax.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	docs := []struct {
+		path    string
+		name    string
+		ext     string
+		size    int64
+		content string
+	}{
+		{"/proj/cmd/main.go", "main.go", ".go", 500, "hello world handler"},
+		{"/proj/cmd/old.go", "old.go", ".go", 500, "hello world deprecated"},
+		{"/proj/web/app.ts", "app.ts", ".ts", 500, "hello world frontend"},
+		{"/proj/cmd/tiny.go", "tiny.go", ".go", 10, "hello world small"},
+	}
+
+	for _, d := range docs {
+		id, err := database.UpsertFile(&db.FileRecord{
+			Path:        d.path,
+			Name:        d.name,
+			Extension:   d.ext,
+			Size:        d.size,
+			ModifiedAt:  time.Now(),
+			ContentHash: d.path,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := database.UpdateFTSContent(id, d.path, d.name, d.content); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	engine := New(database)
+	opts := DefaultOptions()
+	opts.UseQuerySyntax = true
+
+	hits, err := engine.Query("ext:go path:cmd/ size:>100 hello -deprecated", opts)
+	if err != nil {
+		t.Fatalf("Query with syntax: %v", err)
+	}
+	if len(hits) != 1 || hits[0].Path != "/proj/cmd/main.go" {
+		t.Fatalf("expected only /proj/cmd/main.go, got %+v", hits)
+	}
+
+	if _, err := engine.Query("size:>notanumber", opts); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("expected ErrInvalidQuery for bad size operator, got %v", err)
+	}
+}

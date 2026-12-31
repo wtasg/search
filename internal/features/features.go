@@ -24,6 +24,7 @@ const (
 	FlagEncryptedDB       = "encrypted_db"
 	FlagParallelIndexer   = "parallel_indexer"
 	FlagMtimeFastPath     = "mtime_fast_path"
+	FlagQuerySyntax       = "query_syntax"
 )
 
 // Feature flag resolution sources.
@@ -107,6 +108,11 @@ func NewDefaultRegistry() *Registry {
 	reg.Register(Flag{
 		Name:        FlagMtimeFastPath,
 		Description: "Skip SHA-256 hashing when file size and mtime are unchanged",
+		Default:     false,
+	})
+	reg.Register(Flag{
+		Name:        FlagQuerySyntax,
+		Description: "Enable rich inline query operators (ext:, path:, size:, modified:, -term)",
 		Default:     false,
 	})
 	return reg
