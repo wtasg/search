@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -74,6 +75,10 @@ var apiCmd = &cobra.Command{
 
 			results, err := engine.Query(query, opts)
 			if err != nil {
+				if errors.Is(err, search.ErrInvalidQuery) {
+					http.Error(w, "Invalid search query", http.StatusBadRequest)
+					return
+				}
 				http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
 				return
 			}

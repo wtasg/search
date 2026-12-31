@@ -156,6 +156,10 @@ class SearchApp {
 
         try {
             const response = await fetch(`/api/search?${params}`);
+            if (!response.ok) {
+                const message = (await response.text()).trim();
+                throw new Error(message || `HTTP ${response.status}`);
+            }
             const results = await response.json();
             this.renderResults(results);
         } catch (error) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rivo/uniseg"
 	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/db"
@@ -25,24 +26,59 @@ const (
 	progressDescWidth = 60
 )
 
+func truncateToDisplayWidth(s string, maxWidth int) string {
+	if maxWidth <= 0 || uniseg.StringWidth(s) <= maxWidth {
+		return s
+	}
+	const ellipsis = "..."
+	ellipsisWidth := uniseg.StringWidth(ellipsis)
+	if maxWidth <= ellipsisWidth {
+		var b strings.Builder
+		w := 0
+		gr := uniseg.NewGraphemes(s)
+		for gr.Next() {
+			cw := gr.Width()
+			if w+cw > maxWidth {
+				break
+			}
+			b.WriteString(gr.Str())
+			w += cw
+		}
+		return b.String()
+	}
+
+	target := maxWidth - ellipsisWidth
+	var b strings.Builder
+	w := 0
+	gr := uniseg.NewGraphemes(s)
+	for gr.Next() {
+		cw := gr.Width()
+		if w+cw > target {
+			break
+		}
+		b.WriteString(gr.Str())
+		w += cw
+	}
+	b.WriteString(ellipsis)
+	return b.String()
+}
+
 func formatProgressDescription(currentFile string, width int) string {
 	const prefix = "Indexing: "
-	maxNameLen := width - len([]rune(prefix))
-	if maxNameLen < 4 {
-		maxNameLen = 4
+	prefixWidth := uniseg.StringWidth(prefix)
+	maxNameWidth := width - prefixWidth
+	if maxNameWidth < 4 {
+		maxNameWidth = 4
 	}
 	name := ""
 	if currentFile != "" {
 		name = filepath.Base(currentFile)
 	}
-	runes := []rune(name)
-	if len(runes) > maxNameLen {
-		name = string(runes[:maxNameLen-3]) + "..."
-	}
+	name = truncateToDisplayWidth(name, maxNameWidth)
 	desc := prefix + name
-	descRunes := []rune(desc)
-	if len(descRunes) < width {
-		desc += strings.Repeat(" ", width-len(descRunes))
+	descWidth := uniseg.StringWidth(desc)
+	if descWidth < width {
+		desc += strings.Repeat(" ", width-descWidth)
 	}
 	return desc
 }

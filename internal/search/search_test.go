@@ -161,4 +161,22 @@ func TestEngineQueryBehavior(t *testing.T) {
 			t.Errorf("got error %v, want ErrInvalidQuery", err)
 		}
 	})
+
+	t.Run("column filter applies to all AND terms", func(t *testing.T) {
+		filenameOnly := Options{
+			Limit:          20,
+			SearchFilename: true,
+			SearchContent:  false,
+			SearchPath:     false,
+		}
+		// /a.js has name "a.js" and content "console.log('hello world');".
+		// With only filename enabled, "a hello" must NOT match because "hello" is only in content.
+		results, err := engine.Query("a hello", filenameOnly)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(results) != 0 {
+			t.Errorf("expected 0 results when content search is disabled, got %+v", results)
+		}
+	})
 }
