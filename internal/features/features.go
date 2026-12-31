@@ -1,11 +1,31 @@
 package features
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 	"sync"
+)
+
+// Sentinel errors returned by Registry operations and ParseBool.
+var (
+	ErrUnknownFlag = errors.New("unknown feature flag")
+	ErrInvalidBool = errors.New("invalid boolean value")
+)
+
+// Built-in feature flag names.
+const (
+	FlagReactUI = "react_ui"
+)
+
+// Feature flag resolution sources.
+const (
+	SourceDefault = "default"
+	SourceConfig  = "config"
+	SourceEnv     = "env"
+	SourceCLI     = "cli"
 )
 
 // Flag describes a single feature flag and its safe default.
@@ -48,7 +68,7 @@ func NewRegistry() *Registry {
 func NewDefaultRegistry() *Registry {
 	reg := NewRegistry()
 	reg.Register(Flag{
-		Name:        "react_ui",
+		Name:        FlagReactUI,
 		Description: "Enable the optional React + Vite + @wtasnorg/ui web client",
 		Default:     false,
 		EnvVar:      "SEARCH_FEATURE_REACT_UI",
@@ -73,30 +93,41 @@ func (r *Registry) Register(flag Flag) {
 	r.entries[key] = &entry{
 		flag:    flag,
 		enabled: flag.Default,
-		source:  "default",
+		source:  SourceDefault,
 	}
 }
 
 // IsEnabled returns whether name is enabled. Unknown flags return false.
 func (r *Registry) IsEnabled(name string) bool {
+	s, ok := r.StateOf(name)
+	return ok && s.Enabled
+}
+
+// StateOf returns the resolved State for name and whether it is registered.
+func (r *Registry) StateOf(name string) (State, bool) {
 	key := normalize(name)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	e, ok := r.entries[key]
 	if !ok {
-		return false
+		return State{}, false
 	}
-	return e.enabled
+	return State{
+		Name:        e.flag.Name,
+		Description: e.flag.Description,
+		Enabled:     e.enabled,
+		Source:      e.source,
+	}, true
 }
 
-// Set explicitly sets a flag's value and records source (e.g., "config", "env", "cli").
+// Set explicitly sets a flag's value and records source (e.g., SourceConfig, SourceEnv, SourceCLI).
 func (r *Registry) Set(name string, enabled bool, source string) error {
 	key := normalize(name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.entries[key]
 	if !ok {
-		return fmt.Errorf("unknown feature flag %q", name)
+		return fmt.Errorf("%w: %q", ErrUnknownFlag, name)
 	}
 	e.enabled = enabled
 	e.source = source
@@ -120,7 +151,6 @@ func (r *Registry) ApplyEnv(getenv func(string) string) error {
 		getenv = os.Getenv
 	}
 
-	// Copy flag metadata while holding read lock.
 	r.mu.RLock()
 	flags := make([]Flag, 0, len(r.entries))
 	for _, e := range r.entries {
@@ -140,13 +170,13 @@ func (r *Registry) ApplyEnv(getenv func(string) string) error {
 		if err != nil {
 			return fmt.Errorf("invalid value for %s (%q): %w", f.EnvVar, raw, err)
 		}
-		if err := r.Set(f.Name, val, "env"); err != nil {
+		if err := r.Set(f.Name, val, SourceEnv); err != nil {
 			return err
 		}
 	}
 
 	if list := strings.TrimSpace(getenv("SEARCH_FEATURES")); list != "" {
-		if err := r.ApplyCSV(list, "env"); err != nil {
+		if err := r.ApplyCSV(list, SourceEnv); err != nil {
 			return err
 		}
 	}
@@ -165,30 +195,28 @@ func (r *Registry) ApplyCSV(spec, source string) error {
 			continue
 		}
 
-		if name, valStr, hasEq := strings.Cut(item, "="); hasEq {
+		var name string
+		var enabled bool
+
+		if k, valStr, hasEq := strings.Cut(item, "="); hasEq {
 			val, err := ParseBool(valStr)
 			if err != nil {
 				return fmt.Errorf("invalid feature flag value %q: %w", item, err)
 			}
-			if err := r.Set(name, val, source); err != nil {
-				return err
+			name, enabled = k, val
+		} else {
+			switch {
+			case strings.HasPrefix(item, "-") || strings.HasPrefix(item, "!"):
+				name, enabled = item[1:], false
+			case strings.HasPrefix(item, "+"):
+				name, enabled = item[1:], true
+			default:
+				name, enabled = item, true
 			}
-			continue
 		}
 
-		switch {
-		case strings.HasPrefix(item, "-") || strings.HasPrefix(item, "!"):
-			if err := r.Set(item[1:], false, source); err != nil {
-				return err
-			}
-		case strings.HasPrefix(item, "+"):
-			if err := r.Set(item[1:], true, source); err != nil {
-				return err
-			}
-		default:
-			if err := r.Set(item, true, source); err != nil {
-				return err
-			}
+		if err := r.Set(name, enabled, source); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -221,7 +249,7 @@ func ParseBool(s string) (bool, error) {
 	case "0", "false", "no", "off":
 		return false, nil
 	default:
-		return false, fmt.Errorf("expected boolean (true/false/1/0/yes/no/on/off)")
+		return false, fmt.Errorf("%w: expected true/false/1/0/yes/no/on/off", ErrInvalidBool)
 	}
 }
 

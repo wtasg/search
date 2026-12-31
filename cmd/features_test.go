@@ -53,12 +53,22 @@ func TestResolveUIMode(t *testing.T) {
 		t.Errorf("got %q, want empty", got)
 	}
 
-	_ = reg.Set("react_ui", true, "cli")
+	if err := reg.Set(features.FlagReactUI, true, features.SourceEnv); err != nil {
+		t.Fatalf("Set env: %v", err)
+	}
 	if got := resolveUIMode("", "", reg); got != "react" {
-		t.Errorf("got %q, want react when feature flag enabled", got)
+		t.Errorf("got %q, want react when env feature flag enabled", got)
 	}
 	if got := resolveUIMode("", "vanilla", reg); got != "vanilla" {
-		t.Errorf("got %q, want SEARCH_UI=vanilla override", got)
+		t.Errorf("got %q, want SEARCH_UI=vanilla override over env feature flag", got)
+	}
+
+	// Explicit CLI --features overrides SEARCH_UI env var.
+	if err := reg.Set(features.FlagReactUI, true, features.SourceCLI); err != nil {
+		t.Fatalf("Set cli: %v", err)
+	}
+	if got := resolveUIMode("", "vanilla", reg); got != "react" {
+		t.Errorf("got %q, want react when CLI --features react_ui overrides SEARCH_UI", got)
 	}
 	if got := resolveUIMode("vanilla", "react", reg); got != "vanilla" {
 		t.Errorf("got %q, want --ui vanilla override", got)

@@ -130,24 +130,11 @@ func resolveFeatures(getenv func(string) string, csvFlag string) (*features.Regi
 		return nil, err
 	}
 	if csvFlag != "" {
-		if err := reg.ApplyCSV(csvFlag, "cli"); err != nil {
+		if err := reg.ApplyCSV(csvFlag, features.SourceCLI); err != nil {
 			return nil, err
 		}
 	}
 	return reg, nil
-}
-
-func resolveUIMode(uiFlag, envUI string, reg *features.Registry) string {
-	if uiFlag != "" {
-		return uiFlag
-	}
-	if envUI != "" {
-		return envUI
-	}
-	if reg != nil && reg.IsEnabled("react_ui") {
-		return "react"
-	}
-	return ""
 }
 
 func formatFeatureFlags(reg *features.Registry) string {

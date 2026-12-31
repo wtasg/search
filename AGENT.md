@@ -7,7 +7,7 @@ Engineering standards and repository conventions for contributors and AI agents 
 All new features and refactors must follow four rules (tracked in umbrella issue #11):
 
 1. **Modularity**
-   - Put each capability in its own focused package under `internal/` (e.g., `internal/features`, `internal/webui`, `internal/scanner`, `internal/search`, `internal/extractor`, `internal/scheduler`, `internal/mcp`).
+   - Put each capability in its own focused package under `internal/` (existing: `internal/features`, `internal/webui`, `internal/scanner`, `internal/search`; planned: `internal/extractor`, `internal/scheduler`, `internal/mcp`).
    - Keep `cmd/` and `internal/api/` as thin adapters (flag parsing, HTTP mapping, formatting). Put business logic in `internal/`.
    - Do not duplicate handlers or domain logic across entry points.
 

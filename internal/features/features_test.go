@@ -1,6 +1,7 @@
 package features
 
 import (
+	"errors"
 	"testing"
 )
 
@@ -67,11 +68,11 @@ func TestRegistryPrecedenceAndSnapshot(t *testing.T) {
 
 func TestRegistryRejectsUnknownAndInvalidValues(t *testing.T) {
 	reg := NewDefaultRegistry()
-	if err := reg.Set("does_not_exist", true, "cli"); err == nil {
-		t.Fatal("expected error for unknown flag")
+	if err := reg.Set("does_not_exist", true, SourceCLI); !errors.Is(err, ErrUnknownFlag) {
+		t.Fatalf("expected ErrUnknownFlag, got %v", err)
 	}
-	if err := reg.ApplyCSV("react_ui=maybe", "cli"); err == nil {
-		t.Fatal("expected error for invalid bool")
+	if err := reg.ApplyCSV("react_ui=maybe", SourceCLI); !errors.Is(err, ErrInvalidBool) {
+		t.Fatalf("expected ErrInvalidBool, got %v", err)
 	}
 }
 

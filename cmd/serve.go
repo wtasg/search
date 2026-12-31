@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/api"
 	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/webui"
 )
 
@@ -19,6 +20,29 @@ var (
 	uiMode      string
 	uiDir       string
 )
+
+// resolveUIMode selects the web UI implementation with precedence:
+// --ui flag > CLI --features react_ui > SEARCH_UI env > env/config react_ui > default.
+func resolveUIMode(uiFlag, envUI string, reg *features.Registry) string {
+	if uiFlag != "" {
+		return uiFlag
+	}
+	if reg != nil {
+		if st, ok := reg.StateOf(features.FlagReactUI); ok && st.Source == features.SourceCLI {
+			if st.Enabled {
+				return "react"
+			}
+			return webui.DefaultUIName
+		}
+	}
+	if envUI != "" {
+		return envUI
+	}
+	if reg != nil && reg.IsEnabled(features.FlagReactUI) {
+		return "react"
+	}
+	return ""
+}
 
 // serveCmd starts the web server
 var serveCmd = &cobra.Command{
