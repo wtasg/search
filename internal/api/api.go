@@ -74,11 +74,38 @@ func NewServer(database *db.DB, dbPath string, opts ...ServerOption) *Server {
 	return s
 }
 
-// SearchResult for JSON response
+// RegisterAPIRoutes registers all REST API routes on mux with optional auth middleware.
+func (s *Server) RegisterAPIRoutes(mux *http.ServeMux, auth security.Middleware) {
+	wrap := func(h http.HandlerFunc) http.Handler {
+		if auth != nil {
+			return auth(h)
+		}
+		return h
+	}
+	mux.Handle("/api/search", wrap(s.HandleSearch))
+	mux.Handle("/q", wrap(s.HandleQuickSearch))
+	mux.Handle("/api/status", wrap(s.HandleStatus))
+	mux.Handle("/api/file", wrap(s.HandleFile))
+	mux.Handle("/api/index", wrap(s.HandleIndex))
+	mux.Handle("/api/settings", wrap(s.HandleSettings))
+}
+
+// RegisterQuickRoutes registers only the lightweight /q endpoint on mux.
+func (s *Server) RegisterQuickRoutes(mux *http.ServeMux, auth security.Middleware) {
+	if auth != nil {
+		mux.Handle("/q", auth(http.HandlerFunc(s.HandleQuickSearch)))
+		return
+	}
+	mux.HandleFunc("/q", s.HandleQuickSearch)
+}
+
+// SearchResult for JSON response.
+// Ext is populated only by /q for backward compatibility with legacy consumers.
 type SearchResult struct {
 	Path      string  `json:"path"`
 	Name      string  `json:"name"`
 	Extension string  `json:"extension"`
+	Ext       string  `json:"ext,omitempty"`
 	Size      int64   `json:"size"`
 	Snippet   string  `json:"snippet"`
 	Rank      float64 `json:"rank"`
@@ -119,17 +146,12 @@ func (s *Server) HandleSearch(w http.ResponseWriter, r *http.Request) {
 
 	query := r.URL.Query().Get("q")
 	if query == "" {
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode([]SearchResult{})
 		return
 	}
 
-	limitStr := r.URL.Query().Get("limit")
-	limit := 20
-	if limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
-			limit = l
-		}
-	}
+	limit := parseLimitParam(r.URL.Query().Get("limit"))
 
 	ext := r.URL.Query().Get("ext")
 	pathPrefix := r.URL.Query().Get("path")
@@ -164,17 +186,12 @@ func (s *Server) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	// Convert to JSON-friendly format
 	jsonResults := make([]SearchResult, len(results))
 	for i, r := range results {
-		// Clean snippet for HTML display
-		snippet := r.Snippet
-		snippet = strings.ReplaceAll(snippet, ">>>", "<mark>")
-		snippet = strings.ReplaceAll(snippet, "<<<", "</mark>")
-
 		jsonResults[i] = SearchResult{
 			Path:      r.Path,
 			Name:      r.Name,
 			Extension: r.Extension,
 			Size:      r.Size,
-			Snippet:   snippet,
+			Snippet:   formatHTMLSnippet(r.Snippet),
 			Rank:      r.Rank,
 		}
 	}
@@ -197,49 +214,60 @@ func (s *Server) HandleQuickSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limitStr := r.URL.Query().Get("limit")
-	limit := 20
-	if limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
-			limit = l
-		}
-	}
-
+	limit := parseLimitParam(r.URL.Query().Get("limit"))
 	ext := r.URL.Query().Get("ext")
 	pathPrefix := r.URL.Query().Get("path")
 
-	sanitized := search.SanitizeQuery(query)
-	if sanitized == "" {
-		http.Error(w, "Invalid search query", http.StatusBadRequest)
-		return
+	engine := search.New(s.db)
+	opts := search.Options{
+		Limit:          limit,
+		Extension:      ext,
+		PathPrefix:     pathPrefix,
+		SearchFilename: true,
+		SearchContent:  true,
+		SearchPath:     true,
 	}
 
-	// Use the original Search method (not SearchAdvanced)
-	results, err := s.db.Search(sanitized, limit, ext, pathPrefix)
+	results, err := engine.Query(query, opts)
 	if err != nil {
+		if errors.Is(err, search.ErrInvalidQuery) {
+			http.Error(w, "Invalid search query", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	// Convert to JSON-friendly format
 	jsonResults := make([]SearchResult, len(results))
 	for i, r := range results {
-		snippet := r.Snippet
-		snippet = strings.ReplaceAll(snippet, ">>>", "<mark>")
-		snippet = strings.ReplaceAll(snippet, "<<<", "</mark>")
-
 		jsonResults[i] = SearchResult{
 			Path:      r.Path,
 			Name:      r.Name,
 			Extension: r.Extension,
+			Ext:       r.Extension,
 			Size:      r.Size,
-			Snippet:   snippet,
+			Snippet:   formatHTMLSnippet(r.Snippet),
 			Rank:      r.Rank,
 		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(jsonResults)
+}
+
+func parseLimitParam(limitStr string) int {
+	if limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+			return l
+		}
+	}
+	return 20
+}
+
+func formatHTMLSnippet(snippet string) string {
+	snippet = strings.ReplaceAll(snippet, ">>>", "<mark>")
+	snippet = strings.ReplaceAll(snippet, "<<<", "</mark>")
+	return snippet
 }
 
 // HandleStatus handles status requests

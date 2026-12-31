@@ -108,14 +108,8 @@ var serveCmd = &cobra.Command{
 		// Setup routes
 		mux := http.NewServeMux()
 
-		// API routes
-		apiAuth := security.BearerAuthMiddleware(secCfg.apiToken)
-		mux.Handle("/api/search", apiAuth(http.HandlerFunc(server.HandleSearch)))
-		mux.Handle("/q", apiAuth(http.HandlerFunc(server.HandleQuickSearch)))
-		mux.Handle("/api/status", apiAuth(http.HandlerFunc(server.HandleStatus)))
-		mux.Handle("/api/file", apiAuth(http.HandlerFunc(server.HandleFile)))
-		mux.Handle("/api/index", apiAuth(http.HandlerFunc(server.HandleIndex)))
-		mux.Handle("/api/settings", apiAuth(http.HandlerFunc(server.HandleSettings)))
+		// API routes (unified registration via internal/api)
+		server.RegisterAPIRoutes(mux, security.BearerAuthMiddleware(secCfg.apiToken))
 
 		// Static files: keep vanilla UI routing unchanged; enable SPA fallback for React/custom UIs.
 		if provider.Name() == webui.DefaultUIName {

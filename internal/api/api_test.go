@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/security"
 )
 
@@ -96,5 +98,117 @@ func TestHandleFileAuthorizationAndBinaryRejection(t *testing.T) {
 	srv.HandleFile(rec, httptest.NewRequest(http.MethodGet, "/api/file?path="+url.QueryEscape(bigFile), nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "too large") {
 		t.Fatalf("oversized preview = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAPIIntegrationEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "api.db")
+	database, err := db.New(dbPath)
+	if err != nil {
+		t.Fatalf("db.New: %v", err)
+	}
+	defer database.Close()
+
+	id, err := database.UpsertFile(&db.FileRecord{
+		Path:        "/proj/app.go",
+		Name:        "app.go",
+		Extension:   ".go",
+		Size:        42,
+		ContentHash: "h1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpdateFTSContent(id, "/proj/app.go", "app.go", "console.log('integration')"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(database, dbPath)
+	mux := http.NewServeMux()
+	srv.RegisterAPIRoutes(mux, nil)
+
+	// /api/search empty query -> 200 []
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search", nil))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("/api/search empty = %d %q", rec.Code, rec.Body.String())
+	}
+
+	// /api/search valid dotted query -> 200 with result
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=console.log", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/search console.log status = %d, body=%q", rec.Code, rec.Body.String())
+	}
+	var searchRes []SearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchRes); err != nil {
+		t.Fatalf("unmarshal /api/search: %v", err)
+	}
+	if len(searchRes) != 1 || searchRes[0].Extension != ".go" {
+		t.Fatalf("unexpected /api/search results: %+v", searchRes)
+	}
+
+	// /api/search invalid query -> 400
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search?q=...", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("/api/search invalid status = %d, want 400", rec.Code)
+	}
+
+	// /q valid query -> 200 with both extension and legacy ext field
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/q?q=console.log", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/q console.log status = %d, body=%q", rec.Code, rec.Body.String())
+	}
+	var quickRes []SearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &quickRes); err != nil {
+		t.Fatalf("unmarshal /q: %v", err)
+	}
+	if len(quickRes) != 1 || quickRes[0].Extension != ".go" || quickRes[0].Ext != ".go" {
+		t.Fatalf("unexpected /q results: %+v", quickRes)
+	}
+
+	// /q invalid query -> 400
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/q?q=...", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("/q invalid status = %d, want 400", rec.Code)
+	}
+
+	// /api/status -> 200 with stats and indexSize
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/status status = %d", rec.Code)
+	}
+	var status StatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("unmarshal /api/status: %v", err)
+	}
+	if status.TotalFiles != 1 || status.IndexSize <= 0 {
+		t.Fatalf("unexpected status: %+v", status)
+	}
+
+	// /api/settings -> 200
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/settings status = %d", rec.Code)
+	}
+
+	// /api/index GET -> 200
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/index", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/index GET status = %d", rec.Code)
+	}
+
+	// /api/index POST invalid body -> 400
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/index", strings.NewReader(`{}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("/api/index POST empty path status = %d, want 400", rec.Code)
 	}
 }
