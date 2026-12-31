@@ -110,6 +110,7 @@ var (
 	includeSensitive bool
 	allowSensitive   []string
 	showSensitive    bool
+	forceHash        bool
 	jsonOutput       bool
 	limit            int
 	extFilter        string
@@ -306,14 +307,28 @@ var indexCmd = &cobra.Command{
 
 		// Create indexer
 		idx := indexer.New(database, opts)
-		idx.SetSecretRedaction(featureRegistry.IsEnabled(features.FlagSecretRedaction))
+		redactSecrets := featureRegistry.IsEnabled(features.FlagSecretRedaction)
+		idx.SetSecretRedaction(redactSecrets)
+		useParallel := featureRegistry.IsEnabled(features.FlagParallelIndexer)
+		useMtimeFast := featureRegistry.IsEnabled(features.FlagMtimeFastPath)
+
+		runIndex := func(cb indexer.ProgressCallback) (*indexer.IndexResult, error) {
+			if useParallel {
+				cfg := indexer.DefaultPipelineConfig(database)
+				cfg.UseMtimeFast = useMtimeFast
+				cfg.ForceHash = forceHash
+				cfg.RedactSecrets = redactSecrets
+				return idx.IndexParallel(path, cfg, cb)
+			}
+			return idx.Index(path, cb)
+		}
 
 		var result *indexer.IndexResult
 
 		if silent || jsonOutput {
 			// Silent or JSON mode - no progress output
 			var err error
-			result, err = idx.Index(path, nil)
+			result, err = runIndex(nil)
 			if err != nil {
 				return err
 			}
@@ -344,8 +359,10 @@ var indexCmd = &cobra.Command{
 
 			// Index with progress callback
 			var err error
-			result, err = idx.Index(path, func(current, total int64, currentFile string) {
-				bar.ChangeMax64(total)
+			result, err = runIndex(func(current, total int64, currentFile string) {
+				if total > 0 {
+					bar.ChangeMax64(total)
+				}
 				bar.Describe(formatProgressDescription(currentFile, progressDescWidth))
 				bar.Set64(current)
 			})
@@ -544,6 +561,7 @@ func init() {
 	// Index command flags
 	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")
 	indexCmd.Flags().BoolVar(&includeSensitive, "include-sensitive", false, "Index files matching the default sensitive-file deny list")
+	indexCmd.Flags().BoolVar(&forceHash, "force-hash", false, "Always recompute SHA-256 hash even when mtime and size match")
 	indexCmd.Flags().StringArrayVar(&allowSensitive, "allow-sensitive", nil, "Override specific sensitive-file deny patterns (can be repeated)")
 	indexCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output result as JSON (suppresses progress output)")
 	indexCmd.Flags().StringArrayVar(&excludes, "exclude", nil, "Patterns to exclude (can be repeated)")

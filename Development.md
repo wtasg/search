@@ -59,8 +59,10 @@ search/
 │   │   ├── features.go  # Feature-flag Registry & env/CSV parsing
 │   │   └── features_test.go
 │   ├── indexer/
-│   │   ├── indexer.go   # File indexing orchestration
-│   │   └── indexer_test.go
+│   │   ├── indexer.go   # Sequential indexing & scoped CleanupMissing
+│   │   ├── pipeline.go  # Single-pass parallel indexer & batched transactions
+│   │   ├── indexer_test.go
+│   │   └── pipeline_test.go
 │   ├── output/
 │   │   ├── formatter.go # OutputFormatter interface (JSON / text)
 │   │   └── formatter_test.go

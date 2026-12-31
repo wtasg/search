@@ -335,7 +335,99 @@ func (db *DB) GetStats() (*Stats, error) {
 	return stats, rows.Err()
 }
 
-// DeleteMissingFiles removes files that no longer exist at their paths
+// BatchItem bundles a file record and its extracted FTS content for batched writes.
+type BatchItem struct {
+	Record  *FileRecord
+	Content string
+}
+
+// BatchUpsertWithFTS inserts/updates records and their FTS5 entries inside a single transaction.
+func (db *DB) BatchUpsertWithFTS(items []BatchItem) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	upsertStmt, err := tx.Prepare(`
+		INSERT INTO files (path, name, extension, size, modified_at, indexed_at, content_hash)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET
+			name = excluded.name,
+			extension = excluded.extension,
+			size = excluded.size,
+			modified_at = excluded.modified_at,
+			indexed_at = excluded.indexed_at,
+			content_hash = excluded.content_hash
+		RETURNING id
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer upsertStmt.Close()
+
+	delFTSStmt, err := tx.Prepare(`DELETE FROM files_fts WHERE rowid = ?`)
+	if err != nil {
+		return 0, err
+	}
+	defer delFTSStmt.Close()
+
+	insFTSStmt, err := tx.Prepare(`INSERT INTO files_fts(rowid, path, name, content) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer insFTSStmt.Close()
+
+	now := time.Now()
+	written := 0
+	for _, item := range items {
+		f := item.Record
+		var id int64
+		if err := upsertStmt.QueryRow(
+			f.Path, f.Name, f.Extension, f.Size, f.ModifiedAt, now, f.ContentHash,
+		).Scan(&id); err != nil {
+			return written, err
+		}
+		if _, err := delFTSStmt.Exec(id); err != nil {
+			return written, err
+		}
+		if _, err := insFTSStmt.Exec(id, f.Path, f.Name, item.Content); err != nil {
+			return written, err
+		}
+		written++
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return written, nil
+}
+
+// ListPathsUnderRoot returns all indexed file paths strictly inside root.
+func (db *DB) ListPathsUnderRoot(root string) ([]string, error) {
+	prefix := strings.TrimRight(root, "/") + "/"
+	rows, err := db.conn.Query(`SELECT path FROM files WHERE path LIKE ?`, prefix+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	return paths, rows.Err()
+}
+
+// DeleteMissingFiles removes files (and their FTS entries) that no longer exist at their paths.
 func (db *DB) DeleteMissingFiles(paths []string) error {
 	if len(paths) == 0 {
 		return nil
@@ -347,6 +439,12 @@ func (db *DB) DeleteMissingFiles(paths []string) error {
 	}
 	defer tx.Rollback()
 
+	delFTSStmt, err := tx.Prepare("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE path = ?)")
+	if err != nil {
+		return err
+	}
+	defer delFTSStmt.Close()
+
 	stmt, err := tx.Prepare("DELETE FROM files WHERE path = ?")
 	if err != nil {
 		return err
@@ -354,6 +452,9 @@ func (db *DB) DeleteMissingFiles(paths []string) error {
 	defer stmt.Close()
 
 	for _, path := range paths {
+		if _, err := delFTSStmt.Exec(path); err != nil {
+			return err
+		}
 		if _, err := stmt.Exec(path); err != nil {
 			return err
 		}

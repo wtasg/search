@@ -22,6 +22,8 @@ const (
 	FlagAllowExternalBind = "allow_external_bind"
 	FlagSecretRedaction   = "secret_redaction"
 	FlagEncryptedDB       = "encrypted_db"
+	FlagParallelIndexer   = "parallel_indexer"
+	FlagMtimeFastPath     = "mtime_fast_path"
 )
 
 // Feature flag resolution sources.
@@ -95,6 +97,16 @@ func NewDefaultRegistry() *Registry {
 	reg.Register(Flag{
 		Name:        FlagEncryptedDB,
 		Description: "Require encrypted SQLite database backend (SQLCipher build)",
+		Default:     false,
+	})
+	reg.Register(Flag{
+		Name:        FlagParallelIndexer,
+		Description: "Use single-pass parallel indexing pipeline with batched SQLite transactions",
+		Default:     false,
+	})
+	reg.Register(Flag{
+		Name:        FlagMtimeFastPath,
+		Description: "Skip SHA-256 hashing when file size and mtime are unchanged",
 		Default:     false,
 	})
 	return reg
