@@ -71,6 +71,9 @@ search index /path/to/project
 # Index with exclusions
 search index ~/code --exclude node_modules --exclude .git
 
+# Index and remove entries for files that no longer exist (scoped to the path)
+search index ~/code --prune
+
 # Silent mode (no progress output)
 search index ~/documents --silent
 
@@ -259,7 +262,7 @@ Supported environment variables (override `config.toml`): `SEARCH_DB_PATH`, `SEA
 
 - `search query --json`: array of `{ path, name, extension, size, snippet, rank }`
 - `search status --json`: `{ databasePath, totalFiles, filesSize, filesSizeHuman, indexSize, indexSizeHuman, lastIndexed?, extensions?, features? }`
-- `search index --json`: `{ path, totalFiles, indexedFiles, skippedFiles, errors, filesSize, filesSizeHuman, indexSize, indexSizeHuman }`
+- `search index --json`: `{ path, totalFiles, indexedFiles, skippedFiles, errors, errorCounts?, filesSize, filesSizeHuman, indexSize, indexSizeHuman, prunedFiles }`
 
 ```bash
 search query "TODO" --json | jq '.[].path'

@@ -148,6 +148,71 @@ func TestCleanupMissingScopedToRoot(t *testing.T) {
 	}
 }
 
+func TestCleanupMissingDanglingSymlinkPruned(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "dangling.db")
+
+	p := filepath.Join(root, "file.txt")
+	if err := os.WriteFile(p, []byte("regular content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := db.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	idx := New(database, scanner.DefaultScanOptions())
+	if _, err := idx.Index(root, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Replace the regular file with a dangling symlink (target removed).
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing-target.txt"), p); err != nil {
+		t.Skipf("symlinks not supported on this platform: %v", err)
+	}
+
+	// os.Stat follows the link and reports the missing target. The default
+	// scanner skips symlinks, so the row could never be refreshed; it must be
+	// pruned rather than keep serving stale content.
+	removed, err := idx.CleanupMissing(root)
+	if err != nil {
+		t.Fatalf("CleanupMissing: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (dangling symlink has no indexable content)", removed)
+	}
+	rec, err := database.GetFileByPath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec != nil {
+		t.Fatal("expected dangling-symlink row to be pruned from index")
+	}
+
+	// If a real file reappears at the path, it is indexed again.
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("fresh content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.Index(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = database.GetFileByPath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec == nil {
+		t.Fatal("expected recreated file to be indexed again")
+	}
+}
+
 func setupBenchDir(b *testing.B, count int) string {
 	b.Helper()
 	root := b.TempDir()

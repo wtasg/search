@@ -111,6 +111,7 @@ var (
 	allowSensitive   []string
 	showSensitive    bool
 	forceHash        bool
+	pruneMissing     bool
 	jsonOutput       bool
 	limit            int
 	extFilter        string
@@ -262,7 +263,10 @@ func openDB(path string) (*db.DB, error) {
 var indexCmd = &cobra.Command{
 	Use:   "index <path>",
 	Short: "Index files in a directory",
-	Long:  "Recursively scan a directory and index all files for searching.",
+	Long: `Recursively scan a directory and index all files for searching.
+
+With --prune, remove index entries under the indexed path whose files no
+longer exist on disk (scoped to that path; other roots are untouched).`,
 	Example: `  # Index your home directory
   search index ~
 
@@ -271,6 +275,9 @@ var indexCmd = &cobra.Command{
 
   # Index with exclusions
   search index ~/code --exclude node_modules --exclude .git
+
+  # Index and drop index entries for files that were deleted
+  search index ~/code --prune
 
   # Silent mode (no progress output)
   search index ~/documents --silent`,
@@ -324,29 +331,25 @@ var indexCmd = &cobra.Command{
 		}
 
 		var result *indexer.IndexResult
+		var pruned int64
+
+		// pruneMissing removes index entries under path for files that no
+		// longer exist on disk. Scoped to path so other roots are untouched.
+		runPrune := func() error {
+			if !pruneMissing {
+				return nil
+			}
+			n, err := idx.CleanupMissing(path)
+			if err != nil {
+				return fmt.Errorf("failed to prune missing files: %w", err)
+			}
+			pruned = int64(n)
+			return nil
+		}
 
 		if silent || jsonOutput {
 			// Silent or JSON mode - no progress output
-			var err error
 			result, err = runIndex(nil)
-			if err != nil {
-				return err
-			}
-			if jsonOutput {
-				indexSize := getFileSize(dbPath)
-				return (output.JSONFormatter{}).WriteJSON(os.Stdout, output.IndexPayload{
-					Path:           path,
-					TotalFiles:     result.TotalFiles,
-					IndexedFiles:   result.IndexedFiles,
-					SkippedFiles:   result.SkippedFiles,
-					Errors:         result.Errors,
-					ErrorCounts:    result.ErrorCounts,
-					FilesSize:      result.TotalBytes,
-					FilesSizeHuman: indexer.FormatBytes(result.TotalBytes),
-					IndexSize:      indexSize,
-					IndexSizeHuman: indexer.FormatBytes(indexSize),
-				})
-			}
 		} else {
 			// Create progress bar with fixed-width description and bar
 			bar := progressbar.NewOptions64(
@@ -359,7 +362,6 @@ var indexCmd = &cobra.Command{
 			)
 
 			// Index with progress callback
-			var err error
 			result, err = runIndex(func(current, total int64, currentFile string) {
 				if total > 0 {
 					bar.ChangeMax64(total)
@@ -370,23 +372,48 @@ var indexCmd = &cobra.Command{
 
 			bar.Finish()
 			fmt.Println()
+		}
+		if err != nil {
+			return err
+		}
+		if err := runPrune(); err != nil {
+			return err
+		}
 
-			if err != nil {
-				return err
-			}
+		if jsonOutput {
+			indexSize := getFileSize(dbPath)
+			return (output.JSONFormatter{}).WriteJSON(os.Stdout, output.IndexPayload{
+				Path:           path,
+				TotalFiles:     result.TotalFiles,
+				IndexedFiles:   result.IndexedFiles,
+				SkippedFiles:   result.SkippedFiles,
+				Errors:         result.Errors,
+				ErrorCounts:    result.ErrorCounts,
+				FilesSize:      result.TotalBytes,
+				FilesSizeHuman: indexer.FormatBytes(result.TotalBytes),
+				IndexSize:      indexSize,
+				IndexSizeHuman: indexer.FormatBytes(indexSize),
+				PrunedFiles:    pruned,
+			})
+		}
+		if silent {
+			return nil
+		}
 
-			// Print summary
-			fmt.Printf("\033[1;32m✓ Indexing complete\033[0m\n")
-			fmt.Printf("  Total files:   %d\n", result.TotalFiles)
-			fmt.Printf("  Indexed:       %d\n", result.IndexedFiles)
-			fmt.Printf("  Skipped:       %d (unchanged)\n", result.SkippedFiles)
-			fmt.Printf("  Files size:    %s\n", indexer.FormatBytes(result.TotalBytes))
-			fmt.Printf("  Index size:    %s\n", indexer.FormatBytes(getFileSize(dbPath)))
-			if result.Errors > 0 {
-				fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
-				for kind, count := range result.ErrorCounts {
-					fmt.Printf("    %-12s %d\n", kind+":", count)
-				}
+		// Print summary
+		fmt.Printf("\033[1;32m✓ Indexing complete\033[0m\n")
+		fmt.Printf("  Total files:   %d\n", result.TotalFiles)
+		fmt.Printf("  Indexed:       %d\n", result.IndexedFiles)
+		fmt.Printf("  Skipped:       %d (unchanged)\n", result.SkippedFiles)
+		if pruneMissing {
+			fmt.Printf("  Pruned:        %d (missing files)\n", pruned)
+		}
+		fmt.Printf("  Files size:    %s\n", indexer.FormatBytes(result.TotalBytes))
+		fmt.Printf("  Index size:    %s\n", indexer.FormatBytes(getFileSize(dbPath)))
+		if result.Errors > 0 {
+			fmt.Printf("  \033[1;33mErrors:        %d\033[0m\n", result.Errors)
+			for kind, count := range result.ErrorCounts {
+				fmt.Printf("    %-12s %d\n", kind+":", count)
 			}
 		}
 
@@ -567,6 +594,7 @@ func init() {
 	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")
 	indexCmd.Flags().BoolVar(&includeSensitive, "include-sensitive", false, "Index files matching the default sensitive-file deny list")
 	indexCmd.Flags().BoolVar(&forceHash, "force-hash", false, "Always recompute SHA-256 hash even when mtime and size match")
+	indexCmd.Flags().BoolVar(&pruneMissing, "prune", false, "Remove index entries for files that no longer exist (scoped to the indexed path)")
 	indexCmd.Flags().StringArrayVar(&allowSensitive, "allow-sensitive", nil, "Override specific sensitive-file deny patterns (can be repeated)")
 	indexCmd.Flags().BoolVar(&jsonOutput, "json", false, "Output result as JSON (suppresses progress output)")
 	indexCmd.Flags().StringArrayVar(&excludes, "exclude", nil, "Patterns to exclude (can be repeated)")
