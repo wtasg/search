@@ -15,6 +15,7 @@ import (
 
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/indexer"
+	"github.com/wtasg/search/internal/queryparser"
 	"github.com/wtasg/search/internal/scanner"
 	"github.com/wtasg/search/internal/search"
 	"github.com/wtasg/search/internal/security"
@@ -185,7 +186,7 @@ func (s *Server) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	results, err := engine.Query(query, opts)
 	if err != nil {
 		if errors.Is(err, search.ErrInvalidQuery) {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			s.writeInvalidQueryError(w, err)
 			return
 		}
 		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
@@ -241,7 +242,7 @@ func (s *Server) HandleQuickSearch(w http.ResponseWriter, r *http.Request) {
 	results, err := engine.Query(query, opts)
 	if err != nil {
 		if errors.Is(err, search.ErrInvalidQuery) {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			s.writeInvalidQueryError(w, err)
 			return
 		}
 		http.Error(w, fmt.Sprintf("Search error: %v", err), http.StatusInternalServerError)
@@ -263,6 +264,23 @@ func (s *Server) HandleQuickSearch(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(jsonResults)
+}
+
+func (s *Server) writeInvalidQueryError(w http.ResponseWriter, err error) {
+	if !s.useQuerySyntax {
+		http.Error(w, "Invalid search query", http.StatusBadRequest)
+		return
+	}
+	code := "invalid_query"
+	if errors.Is(err, queryparser.ErrInvalidOperator) {
+		code = "invalid_operator"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	json.NewEncoder(w).Encode(map[string]string{
+		"error": err.Error(),
+		"code":  code,
+	})
 }
 
 func parseLimitParam(limitStr string) int {

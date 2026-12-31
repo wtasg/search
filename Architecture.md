@@ -202,6 +202,10 @@ files ||--|| files_fts : "rowid"
 - `snippet()` for result highlighting
 - `bm25()` for relevance ranking
 
+### Query Parser (`internal/queryparser`)
+
+Defines the `QueryParser` interface, `RichParser` implementation, typed `ParsedQuery` AST, sentinel errors (`ErrInvalidQuery`, `ErrInvalidOperator`), and shared FTS5 quoting/tokenization helpers (`QuoteFTS5Term`, `HasSearchableChar`, `SplitQuotedTerms`). Gated behind feature flag `query_syntax` (default `false`); supports `ext:`, `path:`, `size:`, `modified:`, `-term`, quoted phrases, and AND-joined bare terms translated to parameterized SQL filters via `db.SearchFiltered`.
+
 ### Search Engine (`internal/search`)
 
 Query processing and result formatting.

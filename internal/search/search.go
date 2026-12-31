@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/wtasg/search/internal/db"
 	"github.com/wtasg/search/internal/queryparser"
@@ -43,12 +42,32 @@ type Result struct {
 
 // Engine provides search functionality
 type Engine struct {
-	db *db.DB
+	db     *db.DB
+	parser queryparser.QueryParser
+}
+
+// EngineOption configures optional dependencies on Engine.
+type EngineOption func(*Engine)
+
+// WithQueryParser injects a custom QueryParser for rich query syntax mode.
+func WithQueryParser(p queryparser.QueryParser) EngineOption {
+	return func(e *Engine) {
+		e.parser = p
+	}
 }
 
 // New creates a new search engine
-func New(database *db.DB) *Engine {
-	return &Engine{db: database}
+func New(database *db.DB, opts ...EngineOption) *Engine {
+	e := &Engine{
+		db:     database,
+		parser: queryparser.NewRichParser(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(e)
+		}
+	}
+	return e
 }
 
 // Query executes a search query
@@ -65,37 +84,42 @@ func (e *Engine) Query(query string, opts Options) ([]Result, error) {
 	}
 
 	if opts.UseQuerySyntax {
-		pq, err := queryparser.NewRichParser().Parse(query)
+		parser := e.parser
+		if parser == nil {
+			parser = queryparser.NewRichParser()
+		}
+		pq, err := parser.Parse(query)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidQuery, err)
+			return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
 		}
 		filter := db.SearchFilter{
-			Extensions:     pq.Extensions,
-			PathFilters:    pq.PathFilters,
-			MinSize:        pq.MinSize,
-			MaxSize:        pq.MaxSize,
-			ModifiedAfter:  pq.ModifiedAfter,
-			ModifiedBefore: pq.ModifiedBefore,
+			Extensions:              pq.Extensions,
+			PathFilters:             pq.PathFilters,
+			PathPrefix:              opts.PathPrefix,
+			MinSize:                 pq.MinSize,
+			MinSizeExclusive:        pq.MinSizeExclusive,
+			MaxSize:                 pq.MaxSize,
+			MaxSizeExclusive:        pq.MaxSizeExclusive,
+			ModifiedAfter:           pq.ModifiedAfter,
+			ModifiedAfterExclusive:  pq.ModifiedAfterExclusive,
+			ModifiedBefore:          pq.ModifiedBefore,
+			ModifiedBeforeExclusive: pq.ModifiedBeforeExclusive,
 		}
 		if opts.Extension != "" {
-			filter.Extensions = append(filter.Extensions, opts.Extension)
-		}
-		if opts.PathPrefix != "" {
-			filter.PathFilters = append(filter.PathFilters, opts.PathPrefix)
+			ext := strings.ToLower(strings.TrimSpace(opts.Extension))
+			if ext != "" && !strings.HasPrefix(ext, ".") {
+				ext = "." + ext
+			}
+			if ext != "" && ext != "." {
+				filter.Extensions = append(filter.Extensions, ext)
+			}
 		}
 		results, err := e.db.SearchFiltered(pq.FTSQuery, opts.Limit, filter,
 			opts.SearchFilename, opts.SearchContent, opts.SearchPath)
 		if err != nil {
 			return nil, err
 		}
-		output := make([]Result, len(results))
-		for i, r := range results {
-			output[i] = Result{
-				SearchResult:     r,
-				FormattedSnippet: formatSnippet(r.Snippet),
-			}
-		}
-		return output, nil
+		return formatResults(results), nil
 	}
 
 	// Sanitize query for FTS5
@@ -110,7 +134,10 @@ func (e *Engine) Query(query string, opts Options) ([]Result, error) {
 		return nil, err
 	}
 
-	// Convert to Result type
+	return formatResults(results), nil
+}
+
+func formatResults(results []db.SearchResult) []Result {
 	output := make([]Result, len(results))
 	for i, r := range results {
 		output[i] = Result{
@@ -118,8 +145,7 @@ func (e *Engine) Query(query string, opts Options) ([]Result, error) {
 			FormattedSnippet: formatSnippet(r.Snippet),
 		}
 	}
-
-	return output, nil
+	return output
 }
 
 // SanitizeQuery prepares a user query string safely for SQLite FTS5.
@@ -134,34 +160,11 @@ func SanitizeQuery(query string) string {
 	}
 
 	var terms []string
-	var cur strings.Builder
-	inQuote := false
-
-	flush := func() {
-		tok := strings.TrimSpace(cur.String())
-		cur.Reset()
-		if tok != "" && queryparser.HasSearchableChar(tok) {
+	for _, tok := range queryparser.SplitQuotedTerms(query) {
+		if queryparser.HasSearchableChar(tok) {
 			terms = append(terms, queryparser.QuoteFTS5Term(tok))
 		}
 	}
-
-	for _, r := range query {
-		switch {
-		case r == '"':
-			if inQuote {
-				flush()
-				inQuote = false
-			} else {
-				flush()
-				inQuote = true
-			}
-		case !inQuote && unicode.IsSpace(r):
-			flush()
-		default:
-			cur.WriteRune(r)
-		}
-	}
-	flush()
 
 	if len(terms) == 0 {
 		return ""

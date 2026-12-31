@@ -137,3 +137,73 @@ func TestDBRestrictivePermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchFilteredMetadataAndTimezones(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "filtered.db")
+	database, err := New(dbPath)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer database.Close()
+
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	// Same instant: 2026-06-15 10:00:00 UTC == 2026-06-15 15:30:00+05:30
+	tMid := time.Date(2026, 6, 15, 15, 30, 0, 0, ist)
+	tOld := time.Date(2026, 1, 10, 8, 0, 0, 0, ist)
+
+	files := []struct {
+		rec     FileRecord
+		content string
+	}{
+		{
+			rec:     FileRecord{Path: "/repo/cmd/a.go", Name: "a.go", Extension: ".go", Size: 100, ModifiedAt: tMid, ContentHash: "h1"},
+			content: "alpha",
+		},
+		{
+			rec:     FileRecord{Path: "/repo/internal/b.ts", Name: "b.ts", Extension: ".ts", Size: 200, ModifiedAt: tOld, ContentHash: "h2"},
+			content: "beta",
+		},
+	}
+	for _, f := range files {
+		id, err := database.UpsertFile(&f.rec)
+		if err != nil {
+			t.Fatalf("UpsertFile %s: %v", f.rec.Path, err)
+		}
+		if err := database.UpdateFTSContent(id, f.rec.Path, f.rec.Name, f.content); err != nil {
+			t.Fatalf("UpdateFTSContent %s: %v", f.rec.Path, err)
+		}
+	}
+
+	// Metadata-only query with multiple extensions
+	res, err := database.SearchFiltered("", 10, SearchFilter{Extensions: []string{".go", ".ts"}}, true, true, true)
+	if err != nil || len(res) != 2 {
+		t.Fatalf("metadata-only got (%d, %v), want 2", len(res), err)
+	}
+
+	// Strict > size excludes exact boundary 100
+	minSize := int64(100)
+	res, err = database.SearchFiltered("", 10, SearchFilter{MinSize: &minSize, MinSizeExclusive: true}, true, true, true)
+	if err != nil || len(res) != 1 || res[0].Path != "/repo/internal/b.ts" {
+		t.Fatalf("strict MinSize got (%+v, %v), want only b.ts", res, err)
+	}
+
+	// Inclusive >= size includes boundary 100
+	res, err = database.SearchFiltered("", 10, SearchFilter{MinSize: &minSize, MinSizeExclusive: false}, true, true, true)
+	if err != nil || len(res) != 2 {
+		t.Fatalf("inclusive MinSize got (%d, %v), want 2", len(res), err)
+	}
+
+	// Cross-timezone comparison: 2026-06-15 11:00:00Z is AFTER 15:30:00+05:30 (10:00:00Z),
+	// even though string-wise "11:00:00Z" < "15:30:00+05:30"!
+	after := time.Date(2026, 6, 15, 11, 0, 0, 0, time.UTC)
+	res, err = database.SearchFiltered("", 10, SearchFilter{ModifiedAfter: &after}, true, true, true)
+	if err != nil || len(res) != 0 {
+		t.Fatalf("timezone ModifiedAfter got (%+v, %v), want 0", res, err)
+	}
+
+	before := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+	res, err = database.SearchFiltered("", 10, SearchFilter{ModifiedAfter: &before}, true, true, true)
+	if err != nil || len(res) != 1 || res[0].Path != "/repo/cmd/a.go" {
+		t.Fatalf("timezone exact ModifiedAfter got (%+v, %v), want only a.go", res, err)
+	}
+}

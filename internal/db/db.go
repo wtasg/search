@@ -212,11 +212,7 @@ func (db *DB) Search(query string, limit int, extFilter, pathFilter string) ([]S
 	return results, rows.Err()
 }
 
-// SearchAdvanced performs a full-text search with mode options
-func (db *DB) SearchAdvanced(query string, limit int, extFilter, pathFilter string,
-	caseSensitive, searchFilename, searchContent, searchPath bool) ([]SearchResult, error) {
-
-	// Build column-specific query for FTS5
+func buildFTSQuery(query string, searchFilename, searchContent, searchPath bool) string {
 	var ftsColumns []string
 	if searchPath {
 		ftsColumns = append(ftsColumns, "path")
@@ -227,15 +223,30 @@ func (db *DB) SearchAdvanced(query string, limit int, extFilter, pathFilter stri
 	if searchContent {
 		ftsColumns = append(ftsColumns, "content")
 	}
-
-	// If no columns selected, search all
 	if len(ftsColumns) == 0 {
 		ftsColumns = []string{"path", "name", "content"}
 	}
-
-	// Build FTS5 column query: {col1 col2}: (query)
 	// Parentheses ensure the column filter applies to the entire expression, not just the first term.
-	ftsQuery := fmt.Sprintf("{%s}: (%s)", strings.Join(ftsColumns, " "), query)
+	return fmt.Sprintf("{%s}: (%s)", strings.Join(ftsColumns, " "), query)
+}
+
+func scanSearchResults(rows *sql.Rows) ([]SearchResult, error) {
+	var results []SearchResult
+	for rows.Next() {
+		var r SearchResult
+		if err := rows.Scan(&r.Path, &r.Name, &r.Extension, &r.Size, &r.Snippet, &r.Rank); err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+	return results, rows.Err()
+}
+
+// SearchAdvanced performs a full-text search with mode options
+func (db *DB) SearchAdvanced(query string, limit int, extFilter, pathFilter string,
+	caseSensitive, searchFilename, searchContent, searchPath bool) ([]SearchResult, error) {
+
+	ftsQuery := buildFTSQuery(query, searchFilename, searchContent, searchPath)
 
 	sqlQuery := `
 		SELECT 
@@ -270,26 +281,22 @@ func (db *DB) SearchAdvanced(query string, limit int, extFilter, pathFilter stri
 	}
 	defer rows.Close()
 
-	var results []SearchResult
-	for rows.Next() {
-		var r SearchResult
-		if err := rows.Scan(&r.Path, &r.Name, &r.Extension, &r.Size, &r.Snippet, &r.Rank); err != nil {
-			return nil, err
-		}
-		results = append(results, r)
-	}
-
-	return results, rows.Err()
+	return scanSearchResults(rows)
 }
 
 // SearchFilter holds parameterized SQL filters applied alongside an FTS5 query.
 type SearchFilter struct {
-	Extensions     []string
-	PathFilters    []string
-	MinSize        *int64
-	MaxSize        *int64
-	ModifiedAfter  *time.Time
-	ModifiedBefore *time.Time
+	Extensions              []string
+	PathFilters             []string
+	PathPrefix              string
+	MinSize                 *int64
+	MinSizeExclusive        bool
+	MaxSize                 *int64
+	MaxSizeExclusive        bool
+	ModifiedAfter           *time.Time
+	ModifiedAfterExclusive  bool
+	ModifiedBefore          *time.Time
+	ModifiedBeforeExclusive bool
 }
 
 // SearchFiltered performs a full-text search (or metadata-only filter query if
@@ -305,20 +312,7 @@ func (db *DB) SearchFiltered(query string, limit int, filter SearchFilter,
 	var sqlQuery string
 
 	if query != "" {
-		var ftsColumns []string
-		if searchPath {
-			ftsColumns = append(ftsColumns, "path")
-		}
-		if searchFilename {
-			ftsColumns = append(ftsColumns, "name")
-		}
-		if searchContent {
-			ftsColumns = append(ftsColumns, "content")
-		}
-		if len(ftsColumns) == 0 {
-			ftsColumns = []string{"path", "name", "content"}
-		}
-		ftsQuery := fmt.Sprintf("{%s}: (%s)", strings.Join(ftsColumns, " "), query)
+		ftsQuery := buildFTSQuery(query, searchFilename, searchContent, searchPath)
 		sqlQuery = `
 			SELECT
 				f.path,
@@ -354,25 +348,45 @@ func (db *DB) SearchFiltered(query string, limit int, filter SearchFilter,
 		}
 		sqlQuery += " AND f.extension IN (" + strings.Join(placeholders, ",") + ")"
 	}
+	if filter.PathPrefix != "" {
+		sqlQuery += " AND f.path LIKE ?"
+		args = append(args, filter.PathPrefix+"%")
+	}
 	for _, pf := range filter.PathFilters {
 		sqlQuery += " AND instr(f.path, ?) > 0"
 		args = append(args, pf)
 	}
 	if filter.MinSize != nil {
-		sqlQuery += " AND f.size >= ?"
+		op := ">="
+		if filter.MinSizeExclusive {
+			op = ">"
+		}
+		sqlQuery += " AND f.size " + op + " ?"
 		args = append(args, *filter.MinSize)
 	}
 	if filter.MaxSize != nil {
-		sqlQuery += " AND f.size <= ?"
+		op := "<="
+		if filter.MaxSizeExclusive {
+			op = "<"
+		}
+		sqlQuery += " AND f.size " + op + " ?"
 		args = append(args, *filter.MaxSize)
 	}
 	if filter.ModifiedAfter != nil {
-		sqlQuery += " AND f.modified_at >= ?"
-		args = append(args, *filter.ModifiedAfter)
+		op := ">="
+		if filter.ModifiedAfterExclusive {
+			op = ">"
+		}
+		sqlQuery += " AND julianday(f.modified_at) " + op + " julianday(?)"
+		args = append(args, filter.ModifiedAfter.UTC().Format(time.RFC3339Nano))
 	}
 	if filter.ModifiedBefore != nil {
-		sqlQuery += " AND f.modified_at <= ?"
-		args = append(args, *filter.ModifiedBefore)
+		op := "<="
+		if filter.ModifiedBeforeExclusive {
+			op = "<"
+		}
+		sqlQuery += " AND julianday(f.modified_at) " + op + " julianday(?)"
+		args = append(args, filter.ModifiedBefore.UTC().Format(time.RFC3339Nano))
 	}
 
 	if query != "" {
@@ -388,15 +402,7 @@ func (db *DB) SearchFiltered(query string, limit int, filter SearchFilter,
 	}
 	defer rows.Close()
 
-	var results []SearchResult
-	for rows.Next() {
-		var r SearchResult
-		if err := rows.Scan(&r.Path, &r.Name, &r.Extension, &r.Size, &r.Snippet, &r.Rank); err != nil {
-			return nil, err
-		}
-		results = append(results, r)
-	}
-	return results, rows.Err()
+	return scanSearchResults(rows)
 }
 
 // GetStats returns index statistics

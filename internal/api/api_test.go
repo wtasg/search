@@ -212,3 +212,66 @@ func TestAPIIntegrationEndpoints(t *testing.T) {
 		t.Fatalf("/api/index POST empty path status = %d, want 400", rec.Code)
 	}
 }
+
+func TestQuerySyntaxAPI(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.New(filepath.Join(dir, "qs.db"))
+	if err != nil {
+		t.Fatalf("db.New: %v", err)
+	}
+	defer database.Close()
+
+	id, err := database.UpsertFile(&db.FileRecord{
+		Path:        "/proj/main.go",
+		Name:        "main.go",
+		Extension:   ".go",
+		Size:        2048,
+		ContentHash: "h1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpdateFTSContent(id, "/proj/main.go", "main.go", "needle in go file"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default (query_syntax off) preserves plain-text 400 message.
+	defaultSrv := NewServer(database, "")
+	rec := httptest.NewRecorder()
+	defaultSrv.HandleSearch(rec, httptest.NewRequest(http.MethodGet, "/api/search?q="+url.QueryEscape("..."), nil))
+	if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != "Invalid search query" {
+		t.Fatalf("default 400 = %d %q", rec.Code, rec.Body.String())
+	}
+
+	// Enabled (query_syntax on): valid operator query returns match.
+	srv := NewServer(database, "", WithQuerySyntax(true))
+	rec = httptest.NewRecorder()
+	srv.HandleSearch(rec, httptest.NewRequest(http.MethodGet, "/api/search?q="+url.QueryEscape("ext:go size:>1KB needle"), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid operator status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var results []SearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &results); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(results) != 1 || results[0].Path != "/proj/main.go" {
+		t.Fatalf("unexpected results: %+v", results)
+	}
+
+	// Invalid operator returns structured JSON 400 with code=invalid_operator.
+	rec = httptest.NewRecorder()
+	srv.HandleQuickSearch(rec, httptest.NewRequest(http.MethodGet, "/q?q="+url.QueryEscape("size:NaN"), nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid operator status = %d, want 400", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Fatalf("invalid operator Content-Type = %q, want application/json", ct)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal error payload: %v", err)
+	}
+	if payload["code"] != "invalid_operator" || payload["error"] == "" {
+		t.Fatalf("unexpected error payload: %+v", payload)
+	}
+}

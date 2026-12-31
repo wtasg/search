@@ -79,7 +79,7 @@ export function Header({
               type="search"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Search files (e.g. ext:go path:cmd/ size:>1KB -test)"
+              placeholder="Search indexed files, paths, or content..."
               aria-label="Search indexed files"
               autoFocus
               className="ps-9 pe-20"
