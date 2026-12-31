@@ -60,6 +60,9 @@ var serveCmd = &cobra.Command{
 			if selected == "" {
 				selected = os.Getenv("SEARCH_UI")
 			}
+			if selected == "" && featureRegistry.IsEnabled("react_ui") {
+				selected = "react"
+			}
 			reg := webui.NewRegistry()
 			reg.Register(vanillaUIProvider{})
 			registerOptionalUIs(reg)

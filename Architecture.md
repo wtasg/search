@@ -2,6 +2,8 @@
 
 A comprehensive technical overview of the Search file indexer architecture.
 
+> Contributor and agent architecture rules (modularity, interfaces, decoupling, feature flags) are documented in [AGENT.md](AGENT.md).
+
 ## System Overview
 
 Search is a file indexing and full-text search application built in Go. It uses SQLite with FTS5 (Full-Text Search 5) for efficient text searching across indexed files.

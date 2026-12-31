@@ -11,6 +11,7 @@ import (
 	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
 	"github.com/wtasg/search/internal/db"
+	"github.com/wtasg/search/internal/features"
 	"github.com/wtasg/search/internal/indexer"
 	"github.com/wtasg/search/internal/scanner"
 	"github.com/wtasg/search/internal/search"
@@ -92,13 +93,15 @@ func getFileSize(path string) int64 {
 }
 
 var (
-	dbPath      string
-	excludes    []string
-	maxFileSize int64
-	silent      bool
-	limit       int
-	extFilter   string
-	pathFilter  string
+	dbPath          string
+	excludes        []string
+	maxFileSize     int64
+	silent          bool
+	limit           int
+	extFilter       string
+	pathFilter      string
+	featuresFlag    string
+	featureRegistry = features.NewDefaultRegistry()
 )
 
 func defaultDBPath() string {
@@ -133,6 +136,18 @@ Usage:
   search index <path>     Index files in a directory
   search query <term>     Search indexed files
   search status           Show index statistics`, AppVersion),
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		featureRegistry = features.NewDefaultRegistry()
+		if err := featureRegistry.ApplyEnv(os.Getenv); err != nil {
+			return err
+		}
+		if featuresFlag != "" {
+			if err := featureRegistry.ApplyCSV(featuresFlag, "cli"); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }
 
 // indexCmd indexes files in a directory
@@ -323,6 +338,17 @@ var statusCmd = &cobra.Command{
 			}
 		}
 
+		if flags := featureRegistry.Snapshot(); len(flags) > 0 {
+			fmt.Printf("\n\033[1mFeature flags:\033[0m\n")
+			for _, f := range flags {
+				state := "off"
+				if f.Enabled {
+					state = "on"
+				}
+				fmt.Printf("  %-15s %-4s (%s)\n", f.Name, state, f.Source)
+			}
+		}
+
 		return nil
 	},
 }
@@ -342,6 +368,7 @@ var versionCmd = &cobra.Command{
 func init() {
 	// Global flags
 	rootCmd.PersistentFlags().StringVar(&dbPath, "db", defaultDBPath(), "Database file path")
+	rootCmd.PersistentFlags().StringVar(&featuresFlag, "features", "", "Comma-separated feature flag overrides (e.g., react_ui,-other; env: SEARCH_FEATURES)")
 
 	// Index command flags
 	indexCmd.Flags().BoolVar(&silent, "silent", false, "Silent mode - no output during indexing")

@@ -229,10 +229,12 @@ go test -v ./internal/scanner/...
 
 ## Contributing
 
+See [AGENT.md](AGENT.md) for module boundary, interface, decoupling, feature-flag, and testing standards.
+
 1. Fork the repository
 2. Create a feature branch
 3. Make changes and add tests
-4. Run `make fmt` and `make vet`
+4. Run `make fmt`, `make vet`, and `make test`
 5. Submit a pull request
 
 ## Version Management
